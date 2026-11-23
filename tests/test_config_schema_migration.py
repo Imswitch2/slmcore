@@ -118,3 +118,32 @@ def test_hdf5_schema1_load_migrates_to_current_schema_and_reports_original_metad
     assert config.schema_version == SLM_CONFIG_SCHEMA_VERSION == 3
     assert config.sections[section_key].cgh_session is None
     assert any("schema 1 to 2" in warning.message for warning in warnings)
+
+
+def test_legacy_vector_config_defaults_missing_stagger_axis_to_x_and_restores_cgh():
+    runtime,section_key = _runtime_with_committed_cgh()
+    raw = runtime.create_config().to_dict()
+    section = raw["sections"][section_key]
+
+    # Configs saved before stagger_axis existed have the historical implicit
+    # behavior: alternate Y rows are shifted along X.
+    section["state"]["cgh"]["items"]["multi_foci_vector"]["params"].pop(
+        "stagger_axis"
+    )
+    session = section["cgh_session"]
+    session["committed_target"]["canonical_params"].pop("stagger_axis")
+    for round_data in session["rounds"].values():
+        round_data["result"]["spec"]["target_params"].pop("stagger_axis")
+
+    config,warnings = SLMConfig.from_dict(raw,DEFAULT_REGISTRIES)
+
+    assert warnings == ()
+    params = config.sections[section_key].state.cgh.items[
+        "multi_foci_vector"
+    ].params.values
+    assert params["stagger_axis"] == "x"
+
+    restored = SLMRuntime.from_config(config,registries=DEFAULT_REGISTRIES)
+    status = restored.get_section_cgh_status(section_key)
+    assert status.result_state.value == "current"
+    assert not status.draft_target_changed

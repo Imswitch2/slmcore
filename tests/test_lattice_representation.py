@@ -44,6 +44,18 @@ def test_canonical_representation_preserves_public_stagger_positions():
         canonical = float(representation.diagnostics["canonical_stagger"])
         assert -0.5 <= canonical <= 0.5
 
+
+def test_alternating_column_representation_preserves_public_stagger_positions():
+    indices = _indices(7,6)
+    for stagger in (-1.0,-0.9,-0.5,-0.2,0.0,0.2,0.5,0.9,1.0):
+        representation = LatticeRepresentation.alternating_columns(indices,stagger)
+        expected = indices.astype(np.float64)
+        expected[1] += (indices[0] % 2) * stagger
+        assert np.allclose(representation.logical_positions,expected)
+        assert representation.diagnostics["family"] == "alternating_columns"
+        canonical = float(representation.diagnostics["canonical_stagger"])
+        assert -0.5 <= canonical <= 0.5
+
 def test_lattice_definition_positions_are_unchanged_by_representation():
     lattice = LatticeDefinition(
         period_x_px=6.0,period_y_px=8.0,
@@ -64,6 +76,19 @@ def test_lattice_definition_positions_are_unchanged_by_representation():
         np.sin(theta)*x + np.cos(theta)*y,
     ])
     assert np.allclose(lattice.spot_positions_kxy(),expected,atol=1e-14)
+
+
+def test_lattice_definition_y_stagger_shifts_alternate_columns():
+    lattice = LatticeDefinition(
+        period_x_px=6.0,period_y_px=8.0,
+        n_foci_x=7,n_foci_y=6,
+        stagger=0.4,stagger_axis="y",
+    )
+    indices = lattice.lattice_indices()
+    logical = lattice.lattice_representation().logical_positions
+    expected = indices.astype(np.float64)
+    expected[1] += (indices[0] % 2) * 0.4
+    assert np.allclose(logical,expected)
 
 
 def test_known_signed_stagger_registers_with_reflected_x_axis():
@@ -96,6 +121,40 @@ def test_known_signed_stagger_registers_with_reflected_x_axis():
         assert result.diagnostics["resolved_stagger"] == stagger
         finite = result.model.diagnostics["finite_grid_inference"]
         assert finite["column_order_reversed"] is True
+
+
+def test_known_y_stagger_reuses_finite_grid_registration_via_transpose():
+    indices = _indices(15,17)
+    stagger = -0.5
+    representation = LatticeRepresentation.alternating_columns(indices,stagger)
+    logical = representation.centered_logical_positions
+    linear = np.array([[10.7,1.8],[-0.9,11.4]],dtype=np.float64)
+    translation = np.array([130.0,120.0],dtype=np.float64)
+    points = linear.dot(logical) + translation[:,None]
+    rng = np.random.default_rng(4)
+    points = points + rng.normal(scale=0.05,size=points.shape)
+    count = points.shape[1]
+    image = np.zeros((32,32),dtype=np.float64)
+    detections = DetectedSpots(
+        positions_px=points,
+        intensities=np.ones(count,dtype=np.float64),
+        scores=np.ones(count,dtype=np.float64),
+        cropped_image=image,
+        processed_image=image,
+        crop_coord=(0,32,0,32),
+    )
+    model = make_lattice_model(indices,stagger=stagger,stagger_axis="y")
+    result = register_lattice(
+        detections,model,
+        LatticeRegistrationOptions(lattice_candidate_search_mode="fast"),
+    )
+    assert result.matched_count == indices.shape[1]
+    assert result.rms_residual_px < 0.2
+    assert result.diagnostics["resolved_stagger"] == stagger
+    assert result.diagnostics["stagger_axis"] == "y"
+    finite = result.model.diagnostics["finite_grid_inference"]
+    assert finite["stagger_axis"] == "y"
+    assert finite["transposed_for_stagger_axis"] is True
 
 def test_unknown_stagger_is_inferred_before_registration():
     indices,detections = _detections_for_stagger(0.27)

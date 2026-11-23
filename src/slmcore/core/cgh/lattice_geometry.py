@@ -183,3 +183,61 @@ class LatticeRepresentation:
                 "odd_basis_cell_shift_x":odd_x_cell_shift,
             },
         )
+
+    @classmethod
+    def alternating_columns(cls,lattice_indices,stagger):
+        """Build the transposed alternating-column lattice representation.
+
+        The public stagger is signed in ``[-1, 1]``.  Odd X columns are shifted
+        along Y by that fraction of the Y period.  As for
+        :meth:`alternating_rows`, the motif offset is canonicalized to
+        ``[-0.5, 0.5]`` while an integer cell shift preserves every finite
+        target position and stable lattice index.
+        """
+        indices = np.asarray(lattice_indices)
+        if indices.ndim != 2 or indices.shape[0] != 2 or indices.shape[1] == 0:
+            raise ValueError("lattice_indices must have shape (2, N)")
+        rounded = np.rint(indices).astype(np.int64)
+        if not np.allclose(indices,rounded,rtol=0.0,atol=1e-9):
+            raise ValueError("alternating-column lattice indices must be integers")
+
+        value = float(stagger)
+        if not np.isfinite(value) or not -1.0 <= value <= 1.0:
+            raise ValueError("stagger must be finite and in [-1, 1]")
+
+        if value > 0.5:
+            canonical = value - 1.0
+            odd_y_cell_shift = 1
+        elif value < -0.5:
+            canonical = value + 1.0
+            odd_y_cell_shift = -1
+        else:
+            canonical = value
+            odd_y_cell_shift = 0
+
+        parity = np.mod(rounded[0],2).astype(np.int64)
+        cells = np.vstack([
+            np.floor_divide(rounded[0],2),
+            rounded[1] + parity * odd_y_cell_shift,
+        ])
+        basis = parity
+
+        return cls(
+            lattice_indices=rounded,
+            cell_indices=cells,
+            basis_indices=basis,
+            cell_vectors=np.array([
+                [2.0,0.0],
+                [0.0,1.0],
+            ],dtype=np.float64),
+            basis_offsets=np.array([
+                [0.0,1.0],
+                [0.0,canonical],
+            ],dtype=np.float64),
+            diagnostics={
+                "family":"alternating_columns",
+                "stagger":value,
+                "canonical_stagger":canonical,
+                "odd_basis_cell_shift_y":odd_y_cell_shift,
+            },
+        )

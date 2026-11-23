@@ -136,6 +136,7 @@ def localize_measurement(
         np.asarray(measurement.image,dtype=np.float64),
         localization_indices,
         stagger=hints.stagger,
+        stagger_axis=hints.stagger_axis,
         detection_options=detection_options,
         registration_options=registration_options,
     )
@@ -157,6 +158,9 @@ def localize_measurement(
         "pattern_geometry_type":hints.geometry_type,
         "period_prior_source":hints.period_source,
         "stagger_prior_source":hints.stagger_source,
+        "resolved_stagger_axis":registration.diagnostics.get(
+            "stagger_axis",hints.stagger_axis
+        ),
         "lattice_size_prior_source":hints.count_source,
         "resolved_stagger":registration.diagnostics.get(
             "resolved_stagger",hints.stagger

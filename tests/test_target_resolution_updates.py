@@ -121,6 +121,35 @@ def test_multi_foci_vector_target_intensity_update_regenerates_preview():
     assert "position_correction_active" not in updated.details
 
 
+def test_multi_foci_vector_exposes_y_stagger_axis_in_geometry_and_name():
+    target = _target(
+        MultiFociVectorTarget,
+        stagger=0.5,
+        stagger_axis="y",
+    )
+    resolution = target.resolution
+
+    assert target.target_params["stagger_axis"].choices == ("x","y")
+    assert resolution.geometry.stagger_axis == "y"
+    assert target.create_target_name().endswith("_stagg0.5_y")
+
+    indices = resolution.lattice_indices
+    logical = np.array(indices,dtype=np.float64,copy=True)
+    logical[1] += (indices[0] % 2) * 0.5
+    logical -= np.array([[0.5],[0.5]],dtype=np.float64)
+    period_x,period_y = (
+        target.params["period_x_px"],target.params["period_y_px"]
+    )
+    # With zero skew/rotation, Fourier-space positions are independently
+    # scaled logical X/Y coordinates.
+    from slmcore.core.cgh.coordinates import reference_px_to_k
+    expected = np.vstack([
+        reference_px_to_k(period_x)*logical[0],
+        reference_px_to_k(period_y)*logical[1],
+    ])
+    np.testing.assert_allclose(resolution.spot_positions_kxy,expected)
+
+
 def test_multi_foci_vector_target_position_update_regenerates_preview():
     target = _target(MultiFociVectorTarget)
     base = target.resolution

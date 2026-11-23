@@ -60,7 +60,14 @@ def _localization_lattice_representation(
         stagger=dict(localization.target_params or {}).get("stagger")
     if stagger is None:
         return None
+    stagger_axis=diagnostics.get("resolved_stagger_axis")
+    if stagger_axis is None:
+        stagger_axis=dict(localization.target_params or {}).get("stagger_axis","x")
     try:
+        if str(stagger_axis).strip().lower()=="y":
+            return LatticeRepresentation.alternating_columns(
+                localization.lattice_indices,float(stagger),
+            )
         return LatticeRepresentation.alternating_rows(
             localization.lattice_indices,float(stagger),
         )

@@ -251,6 +251,7 @@ def _build_result(model,detections,fitted,options,reused_previous):
             "search_path":fitted.get("search_path"),
             "fallback_used":bool(fitted.get("fallback_used",False)),
             "resolved_stagger":model.diagnostics.get("stagger"),
+            "stagger_axis":model.diagnostics.get("stagger_axis","x"),
             "stagger_source":model.diagnostics.get("stagger_source"),
             "canonical_stagger":model.diagnostics.get("canonical_stagger"),
             "stagger_inference":model.diagnostics.get("stagger_inference"),

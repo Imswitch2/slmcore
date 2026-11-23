@@ -30,6 +30,7 @@ class LocalizationGuidance:
 
     geometry_type: str
     stagger: float | None
+    stagger_axis: str
     stagger_source: str
     expected_period_px: tuple[float, float] | None
     period_source: str
@@ -61,6 +62,7 @@ def localization_context(
         else "lattice"
     )
     target_stagger = _target_stagger_hint(target_params,resolution)
+    target_stagger_axis = _target_stagger_axis_hint(target_params,resolution)
     target_period = _target_detector_period_hint(
         resolution,calibration,pixel_size_um=pixel_size_um,
     )
@@ -71,6 +73,7 @@ def localization_context(
         "target_geometry_type":geometry_type,
         "target_spot_count":int(lattice_indices.shape[1]),
         "target_stagger":target_stagger,
+        "target_stagger_axis":target_stagger_axis,
         "target_stagger_source":(
             "target" if target_stagger is not None else "unavailable"
         ),
@@ -186,6 +189,7 @@ def resolve_localization_guidance(
     return LocalizationGuidance(
         geometry_type=geometry_type,
         stagger=stagger,
+        stagger_axis=_target_stagger_axis_hint(target_params,resolution),
         stagger_source=stagger_source,
         expected_period_px=expected_period,
         period_source=period_source,
@@ -226,6 +230,28 @@ def _target_stagger_hint(
         if np.isfinite(value) and -1.0 <= value <= 1.0:
             return value
     return None
+
+def _target_stagger_axis_hint(
+    target_params: Mapping[str,Any],
+    resolution: TargetResolution,
+) -> str:
+    """Return the structural stagger displacement axis, defaulting to legacy X."""
+    geometry = getattr(resolution,"geometry",None)
+    if isinstance(geometry,LatticeTargetGeometry):
+        return str(geometry.stagger_axis)
+
+    sources = (
+        target_params,
+        getattr(resolution,"canonical_params",{}),
+        getattr(resolution,"effective_params",{}),
+    )
+    for source in sources:
+        if source is None or "stagger_axis" not in source:
+            continue
+        value = str(source["stagger_axis"]).strip().lower()
+        if value in ("x","y"):
+            return value
+    return "x"
 
 def _target_lattice_size_hint(
     resolution: TargetResolution,

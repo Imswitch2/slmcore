@@ -58,7 +58,27 @@ class MultiFociVectorTarget(Target):
         ),
     )
 
-    target_params = lattice_param_specs(("rotation_deg", "skew_deg", "stagger"))
+    target_params = lattice_param_specs((
+        "rotation_deg", "skew_deg", "stagger", "stagger_axis",
+    ))
+
+    @classmethod
+    def _validated_params(cls, params):
+        """Accept legacy vector targets with the historical implicit X stagger."""
+        if isinstance(params, dict) and "stagger_axis" not in params:
+            params = {**params, "stagger_axis": "x"}
+        elif hasattr(params, "keys") and "stagger_axis" not in params:
+            params = dict(params)
+            params["stagger_axis"] = "x"
+        return super()._validated_params(params)
+
+    @classmethod
+    def definition_signature_payload(cls, canonical_params):
+        """Preserve the historical identity of the implicit X-stagger target."""
+        payload = dict(canonical_params)
+        if str(payload.get("stagger_axis", "x")).strip().lower() == "x":
+            payload.pop("stagger_axis", None)
+        return payload
 
     @classmethod
     def validate_params(cls, params):
@@ -113,8 +133,13 @@ class MultiFociVectorTarget(Target):
 
     @property
     def stagger(self):
-        """Return the odd-row X shift as a fraction of X period."""
+        """Return the alternating-row/column shift as a period fraction."""
         return float(self.params.get("stagger", 0.0))
+
+    @property
+    def stagger_axis(self):
+        """Return the physical axis along which stagger displacement occurs."""
+        return str(self.params.get("stagger_axis", "x")).strip().lower()
 
     def _build_resolution_impl(self):
         """Resolve exact continuous positions and a common section preview."""
@@ -147,6 +172,7 @@ class MultiFociVectorTarget(Target):
                 stagger=lattice.stagger,
                 count_x=lattice.n_foci_x,
                 count_y=lattice.n_foci_y,
+                stagger_axis=lattice.stagger_axis,
             ),
             details={"position_mode": "continuous"},
         )
@@ -197,6 +223,8 @@ class MultiFociVectorTarget(Target):
             name += f"_skew{self._fmt_float(self.skew_deg)}deg"
         if self.stagger:
             name += f"_stagg{self._fmt_float(self.stagger)}"
+            if self.stagger_axis != "x":
+                name += f"_{self.stagger_axis}"
         return name
 
     @staticmethod

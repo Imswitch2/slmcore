@@ -128,14 +128,16 @@ def make_lattice_model(
     lattice_indices: np.ndarray,
     *,
     stagger: float | None=None,
+    stagger_axis: str="x",
     basis_offsets: np.ndarray | None=None,
 ) -> LatticeModel:
     """Create the canonical finite lattice model used by registration.
 
-    Known alternating-row stagger is represented as a two-row translation cell
-    plus a motif.  ``stagger=None`` deliberately remains unresolved; the
-    registration stage infers it from the detected finite row structure before
-    target-specific matching.
+    Known stagger is represented as an alternating-row or alternating-column
+    translation cell plus motif.  ``stagger=None`` deliberately remains
+    unresolved; the registration stage infers it from the detected finite
+    structure before target-specific matching.  Legacy callers default to X
+    stagger (alternate Y rows shifted along X).
     """
     indices = np.asarray(lattice_indices)
     if indices.ndim != 2 or indices.shape[0] != 2 or indices.shape[1] == 0:
@@ -143,10 +145,17 @@ def make_lattice_model(
 
     stagger_known = stagger is not None
     stagger_value = 0.0 if stagger is None else float(stagger)
-    representation = LatticeRepresentation.alternating_rows(
-        indices,
-        stagger_value,
-    )
+    axis = str(stagger_axis).strip().lower()
+    if axis not in ("x","y"):
+        raise ValueError("stagger_axis must be 'x' or 'y'")
+    if axis == "y":
+        representation = LatticeRepresentation.alternating_columns(
+            indices,stagger_value,
+        )
+    else:
+        representation = LatticeRepresentation.alternating_rows(
+            indices,stagger_value,
+        )
     logical = representation.centered_logical_positions
 
     if basis_offsets is not None:
@@ -161,8 +170,9 @@ def make_lattice_model(
         logical_positions=logical,
         representation=representation,
         diagnostics={
-            "lattice_family":"alternating_rows",
+            "lattice_family":representation.diagnostics.get("family"),
             "stagger":stagger_value,
+            "stagger_axis":axis,
             "canonical_stagger":representation.diagnostics.get(
                 "canonical_stagger",stagger_value
             ),

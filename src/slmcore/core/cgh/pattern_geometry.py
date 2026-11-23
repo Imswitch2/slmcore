@@ -22,9 +22,9 @@ class LatticeTargetGeometry(PatternGeometry):
     """Resolved finite lattice geometry in target/reference coordinates.
 
     Periods are expressed in the canonical Fourier-reference pixel convention
-    used by CGH targets.  ``stagger`` and ``count_x/count_y`` are structural
-    target information and are therefore safe to expose independently from
-    target rotation/skew correction parameters.
+    used by CGH targets.  ``stagger``, ``stagger_axis`` and ``count_x/count_y``
+    are structural target information and are therefore safe to expose
+    independently from target rotation/skew correction parameters.
     """
 
     period_x_reference_px: float
@@ -32,6 +32,7 @@ class LatticeTargetGeometry(PatternGeometry):
     stagger: float
     count_x: int
     count_y: int
+    stagger_axis: str = "x"
 
     geometry_type = "lattice"
 
@@ -41,6 +42,7 @@ class LatticeTargetGeometry(PatternGeometry):
         stagger = float(self.stagger)
         count_x = int(self.count_x)
         count_y = int(self.count_y)
+        stagger_axis = str(self.stagger_axis).strip().lower()
 
         if not math.isfinite(px) or px <= 0:
             raise ValueError("period_x_reference_px must be finite and > 0")
@@ -50,12 +52,15 @@ class LatticeTargetGeometry(PatternGeometry):
             raise ValueError("stagger must be finite and in [-1, 1]")
         if count_x <= 0 or count_y <= 0:
             raise ValueError("count_x/count_y must be > 0")
+        if stagger_axis not in ("x","y"):
+            raise ValueError("stagger_axis must be 'x' or 'y'")
 
         object.__setattr__(self,"period_x_reference_px",px)
         object.__setattr__(self,"period_y_reference_px",py)
         object.__setattr__(self,"stagger",stagger)
         object.__setattr__(self,"count_x",count_x)
         object.__setattr__(self,"count_y",count_y)
+        object.__setattr__(self,"stagger_axis",stagger_axis)
 
     @property
     def spot_count(self) -> int:

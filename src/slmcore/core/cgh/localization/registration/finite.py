@@ -16,6 +16,80 @@ from .refinement import _fit_affine
 
 
 def _infer_finite_grid_initializer(detections,model):
+    """Return a topology-preserving initializer for either stagger axis.
+
+    The established finite-grid algorithm is formulated for alternating rows
+    (Y-row parity shifting X).  Alternating-column lattices are its exact
+    transpose, so reuse that implementation in a transposed logical frame and
+    map the fitted affine transform back to the caller's X/Y frame.
+    """
+    axis = str(model.diagnostics.get("stagger_axis","x")).strip().lower()
+    if axis != "y":
+        return _infer_finite_grid_initializer_rows(detections,model)
+
+    indices = np.asarray(model.lattice_indices)
+    transpose = np.array([[0.0,1.0],[1.0,0.0]],dtype=np.float64)
+    stagger_known = bool(model.diagnostics.get("stagger_known",False))
+    stagger = model.diagnostics.get("stagger") if stagger_known else None
+    working = make_lattice_model(
+        indices[[1,0]],
+        stagger=stagger,
+        stagger_axis="x",
+    )
+    if stagger_known:
+        # Preserve any caller-supplied logical offsets while changing only the
+        # coordinate convention used by finite row/column topology recovery.
+        working = LatticeModel(
+            lattice_indices=working.lattice_indices,
+            logical_positions=transpose.dot(
+                np.asarray(model.logical_positions,dtype=np.float64)
+            ),
+            representation=working.representation,
+            diagnostics=working.diagnostics,
+        )
+
+    inferred = _infer_finite_grid_initializer_rows(detections,working)
+    if inferred is None:
+        return None
+    resolved_working,linear,translation,diagnostics = inferred
+
+    resolved_stagger = resolved_working.diagnostics.get("stagger")
+    if stagger_known:
+        resolved_model = model
+        merged = dict(model.diagnostics)
+    else:
+        resolved_model = make_lattice_model(
+            indices,
+            stagger=resolved_stagger,
+            stagger_axis="y",
+        )
+        merged = dict(resolved_model.diagnostics)
+
+    axis_diagnostics = dict(diagnostics)
+    axis_diagnostics.update({
+        "stagger_axis":"y",
+        "transposed_for_stagger_axis":True,
+    })
+    merged.update({
+        "stagger_axis":"y",
+        "finite_grid_inference":axis_diagnostics,
+    })
+    if not stagger_known:
+        merged.update({
+            "stagger_known":True,
+            "stagger_source":"image",
+            "stagger_inference":axis_diagnostics,
+        })
+    resolved_model = LatticeModel(
+        lattice_indices=resolved_model.lattice_indices,
+        logical_positions=resolved_model.logical_positions,
+        representation=resolved_model.representation,
+        diagnostics=merged,
+    )
+    return resolved_model,linear.dot(transpose),translation,axis_diagnostics
+
+
+def _infer_finite_grid_initializer_rows(detections,model):
     """Return a topology-preserving affine initializer for a full finite grid.
 
     The finite X/Y counts come from ``model.lattice_indices``.  Candidate image

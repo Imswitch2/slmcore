@@ -338,7 +338,16 @@ def _logical_positions_for_localization(
     logical = np.array(indices,copy=True)
     stagger = diagnostics.get("resolved_stagger")
     if stagger is not None:
-        logical[0] += float(stagger)*(np.asarray(indices[1],dtype=np.int64)%2)
+        stagger_axis = str(
+            diagnostics.get(
+                "resolved_stagger_axis",
+                dict(localization.target_params or {}).get("stagger_axis","x"),
+            )
+        ).strip().lower()
+        if stagger_axis == "y":
+            logical[1] += float(stagger)*(np.asarray(indices[0],dtype=np.int64)%2)
+        else:
+            logical[0] += float(stagger)*(np.asarray(indices[1],dtype=np.int64)%2)
     logical -= np.mean(logical,axis=1,keepdims=True)
     return logical
 

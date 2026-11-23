@@ -237,6 +237,13 @@ LATTICE_MODIFIER_PARAMS = {
         0.0,float,min_value=-1.0,max_value=1.0,step=0.05,decimals=2,
         editor=EditorKind.DOUBLE_SPIN_BOX,
     ),
+    "stagger_axis":ParamSpec(
+        "x",str,choices=("x","y"),label="Stagger axis",
+        tooltip=(
+            "X: alternate Y rows shift along X. "
+            "Y: alternate X columns shift along Y."
+        ),
+    ),
 }
 
 
@@ -488,6 +495,7 @@ class LatticeDefinition:
     rotation_deg: float = 0.0
     skew_deg: float = 0.0
     stagger: float = 0.0
+    stagger_axis: str = "x"
 
     def __post_init__(self) -> None:
         if self.period_x_px <= 0 or self.period_y_px <= 0:
@@ -496,6 +504,10 @@ class LatticeDefinition:
             raise ValueError("Lattice numbers of foci must be > 0")
         if not -1.0 <= self.stagger <= 1.0:
             raise ValueError("Lattice stagger must be in [-1, 1]")
+        axis = str(self.stagger_axis).strip().lower()
+        if axis not in ("x","y"):
+            raise ValueError("Lattice stagger_axis must be 'x' or 'y'")
+        object.__setattr__(self,"stagger_axis",axis)
 
     @classmethod
     def from_params(cls,params: Mapping[str,Any]) -> "LatticeDefinition":
@@ -508,6 +520,7 @@ class LatticeDefinition:
             rotation_deg=float(params.get("rotation_deg",0.0)),
             skew_deg=float(params.get("skew_deg",0.0)),
             stagger=float(params.get("stagger",0.0)),
+            stagger_axis=str(params.get("stagger_axis","x")),
         )
 
     @property
@@ -540,7 +553,7 @@ class LatticeDefinition:
             "n_foci_x":self.n_foci_x,
             "n_foci_y":self.n_foci_y,
         })
-        for key in ("rotation_deg","skew_deg","stagger"):
+        for key in ("rotation_deg","skew_deg","stagger","stagger_axis"):
             if key in params:
                 params[key] = getattr(self,key)
         return params
@@ -562,6 +575,7 @@ class LatticeDefinition:
             rotation_deg=self.rotation_deg,
             skew_deg=self.skew_deg,
             stagger=self.stagger,
+            stagger_axis=self.stagger_axis,
         )
 
     def lattice_indices(self) -> np.ndarray:
@@ -573,10 +587,12 @@ class LatticeDefinition:
 
     def lattice_representation(self) -> LatticeRepresentation:
         """Return the canonical translation-cell + motif representation."""
-        return LatticeRepresentation.alternating_rows(
-            self.lattice_indices(),
-            self.stagger,
-        )
+        indices = self.lattice_indices()
+        if self.stagger_axis == "y":
+            return LatticeRepresentation.alternating_columns(
+                indices,self.stagger,
+            )
+        return LatticeRepresentation.alternating_rows(indices,self.stagger)
 
     def spot_positions_kxy(self) -> np.ndarray:
         """Return ideal continuous positions with shape ``(2,N)``.

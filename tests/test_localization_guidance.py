@@ -32,13 +32,16 @@ def test_legacy_crop_kernel_parameter_migrates_to_margin():
     assert values["crop_margin_px"] == 2
     assert "dilation_kernel_size" not in values
 
-def _resolution(indices, *, period_x=6.0, period_y=8.0, stagger=0.5):
+def _resolution(
+    indices, *, period_x=6.0, period_y=8.0, stagger=0.5, stagger_axis="x",
+):
     n = indices.shape[1]
     zeros = np.zeros((2,n),dtype=np.float64)
     params = {
         "period_x_px":period_x,
         "period_y_px":period_y,
         "stagger":stagger,
+        "stagger_axis":stagger_axis,
     }
     return TargetResolution(
         section_shape=(64,64),
@@ -57,6 +60,7 @@ def _resolution(indices, *, period_x=6.0, period_y=8.0, stagger=0.5):
             stagger=stagger,
             count_x=int(np.unique(indices[0]).size),
             count_y=int(np.unique(indices[1]).size),
+            stagger_axis=stagger_axis,
         ),
     )
 
@@ -81,6 +85,7 @@ def test_hint_resolution_target_manual_none_and_safe_period_only():
         pixel_size_um=0.1,
     )
     assert hints.stagger == 0.5
+    assert hints.stagger_axis == "x"
     assert hints.stagger_source == "target"
     assert np.allclose(hints.expected_period_px,(11.71875,7.8125))
     assert hints.period_source == "target_calibration"
@@ -101,6 +106,7 @@ def test_hint_resolution_target_manual_none_and_safe_period_only():
     assert context["target_geometry_type"] == "lattice"
     assert context["target_lattice_count"] == (2,2)
     assert context["target_stagger"] == 0.5
+    assert context["target_stagger_axis"] == "x"
     assert np.allclose(context["target_expected_period_px"],(11.71875,7.8125))
     assert "target_expected_rotation_deg" not in context
 
@@ -122,6 +128,7 @@ def test_hint_resolution_target_manual_none_and_safe_period_only():
         parameters=manual,
     )
     assert hints.stagger == 0.25
+    assert hints.stagger_axis == "x"
     assert hints.stagger_source == "manual"
     assert hints.expected_period_px == (10.0,12.0)
     assert hints.period_source == "manual"
@@ -146,6 +153,26 @@ def test_hint_resolution_target_manual_none_and_safe_period_only():
     assert hints.period_source == "auto"
     assert hints.count_x is None and hints.count_y is None
     assert hints.count_source == "auto"
+
+
+def test_target_y_stagger_axis_is_preserved_as_structural_guidance():
+    indices = np.array([[0,1,0,1],[0,0,1,1]],dtype=np.int64)
+    resolution = _resolution(indices,stagger_axis="y")
+    hints = resolve_localization_guidance(
+        target_params={"stagger":0.5,"stagger_axis":"y"},
+        resolution=resolution,
+        calibration=None,
+        parameters=_defaults(),
+    )
+    context = localization_context(
+        target_type="test",
+        target_params={"stagger":0.5,"stagger_axis":"y"},
+        resolution=resolution,
+    )
+
+    assert hints.stagger == 0.5
+    assert hints.stagger_axis == "y"
+    assert context["target_stagger_axis"] == "y"
 
 
 def test_signed_target_and_manual_stagger_are_preserved():

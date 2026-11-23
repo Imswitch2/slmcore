@@ -51,13 +51,20 @@ def _lattice_from_localization(localization: Any) -> LatticeRepresentation | Non
         except (KeyError,TypeError,ValueError):
             pass
     stagger=diagnostics.get("resolved_stagger")
+    stagger_axis=diagnostics.get("resolved_stagger_axis")
     if stagger is None:
         params=dict(getattr(localization,"target_params",{}) or {})
         stagger=params.get("stagger")
+        if stagger_axis is None:
+            stagger_axis=params.get("stagger_axis","x")
     if stagger is None:
         return None
     try:
         value=float(stagger)
+        if str(stagger_axis or "x").strip().lower()=="y":
+            return LatticeRepresentation.alternating_columns(
+                localization.lattice_indices,value,
+            )
         return LatticeRepresentation.alternating_rows(
             localization.lattice_indices,value,
         )

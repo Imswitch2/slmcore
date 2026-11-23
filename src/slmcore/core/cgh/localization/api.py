@@ -40,6 +40,7 @@ def localize_lattice(
     lattice_indices: np.ndarray | None,
     *,
     stagger: float | None=None,
+    stagger_axis: str="x",
     basis_offsets=None,
     detection_options: SpotDetectionOptions=SpotDetectionOptions(),
     registration_options: LatticeRegistrationOptions=LatticeRegistrationOptions(),
@@ -82,6 +83,7 @@ def localize_lattice(
     model = make_lattice_model(
         lattice_indices,
         stagger=stagger,
+        stagger_axis=stagger_axis,
         basis_offsets=basis_offsets,
     )
     grid = np.asarray(model.lattice_indices)
