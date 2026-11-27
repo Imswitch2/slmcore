@@ -17,6 +17,7 @@ from ..calibration.geometry_dialogs import (
 )
 from ..sections.display import SectionsDisplayMode
 from ..sections.settings import SLMSectionsSettingsDialog
+from ...application.host_parameters.catalog import build_host_parameter_catalog
 
 
 class SectionSettingsManager(QtCore.QObject):
@@ -71,6 +72,14 @@ class SectionSettingsManager(QtCore.QObject):
             display_mode=self.section_host.display_mode,
             interaction_settings=self.controller.interaction_settings,
             focused_editing=self._focused_editing_preferences(),
+            host_catalog=(
+                build_host_parameter_catalog(self.controller.runtime.registries)
+                if self.controller.startup_preferences is not None else None
+            ),
+            host_control=(
+                self.controller.startup_preferences.host_control()
+                if self.controller.startup_preferences is not None else None
+            ),
             initial_section_key=self.section_host.current_section_key(),
             title="%s settings" % self.controller.display_name,
             parent=self.section_host,
@@ -84,6 +93,17 @@ class SectionSettingsManager(QtCore.QObject):
 
         if changes.display_mode is not None:
             self._apply_display_mode(changes.display_mode)
+
+        if changes.host_control is not None:
+            try:
+                prefs = self.controller.startup_preferences
+                prefs.set_host_control(
+                    changes.host_control,
+                    catalog=build_host_parameter_catalog(self.controller.runtime.registries),
+                    section_keys=self.controller.runtime.section_keys,
+                )
+            except Exception as error:
+                self.controller._emit_exception("SLM Host Control setting failed",error)
 
         for section_key,selection in changes.focused_editing.items():
             self._apply_focused_editing_selection(section_key,selection)

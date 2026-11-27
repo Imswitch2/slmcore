@@ -84,6 +84,24 @@ class StartupPreferencesState:
             raise KeyError(f"Unknown or unsupported host policy key {key!r}")
         return key
 
+    def set_host_control(self,value: Any,*,catalog,section_keys) -> None:
+        """Atomically persist a complete validated policy edit from Qt settings."""
+        from ..setup import HostControlPreferences
+        settings = HostControlPreferences.from_value(value)
+        known = catalog.policy_groups()
+        previous = self._value.host_control
+        for key, policy in settings.defaults.items():
+            if key not in known and previous.defaults.get(key) != policy:
+                raise KeyError(f"Unsupported host policy key {key!r}")
+        for section, policies in settings.sections.items():
+            if section not in set(section_keys) and section not in previous.sections:
+                raise KeyError(f"Unknown section {section!r}")
+            for key, policy in policies.items():
+                if key not in known and previous.sections.get(section,{}).get(key) != policy:
+                    raise KeyError(f"Unsupported host policy key {key!r}")
+        self._commit(replace(self._value,host_control=settings))
+
+
     def set_host_control_default(self,policy_key: str,value: Any,*,catalog) -> None:
         """Update one SLM-level entry; None removes it (default-deny)."""
         from ..setup import HostControlPreferences,HostParameterPolicy

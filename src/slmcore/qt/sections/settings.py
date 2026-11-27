@@ -15,6 +15,8 @@ from ...core.engine.section.snapshot import SLMSectionSnapshot
 from ...core.engine.device import SLMGeometry
 from ...core.engine.state.topology import GroupTopology
 from ...setup import FocusedEditingPreferences
+from ...setup.host_control import HostControlPreferences
+from .host_control import HostControlPolicyEditor
 from ..application.interaction import RuntimeViewInteractionSettings
 from .display import SectionsDisplayMode
 from .focused_editing import FocusedEditingEditor
@@ -28,6 +30,7 @@ class SLMSectionsSettingsChanges:
     topologies: Mapping[str,Mapping[str,GroupTopology]]
     presentations: Mapping[str,SectionPresentation]
     focused_editing: Mapping[str,FocusedEditingPreferences] = field(default_factory=dict)
+    host_control: HostControlPreferences | None = None
     layout: SectionSplitLayout | None = None
     display_mode: SectionsDisplayMode | None = None
     interaction_settings: RuntimeViewInteractionSettings | None = None
@@ -37,6 +40,7 @@ class SLMSectionsSettingsChanges:
             self.topologies
             or self.presentations
             or self.focused_editing
+            or self.host_control is not None
             or self.layout
             or self.display_mode is not None
             or self.interaction_settings is not None
@@ -55,6 +59,8 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         display_mode: SectionsDisplayMode | None=None,
         interaction_settings: RuntimeViewInteractionSettings | None=None,
         focused_editing: Mapping[str,FocusedEditingPreferences] | None=None,
+        host_catalog=None,
+        host_control: HostControlPreferences | None=None,
         initial_section_key: str | None=None,
         title: str="SLM settings",
         parent: QtWidgets.QWidget | None=None,
@@ -78,6 +84,14 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             )
             for key in snapshots
         }
+        self._host_catalog = host_catalog
+        self._host_initial = (
+            None if host_catalog is None else HostControlPreferences.from_value(host_control)
+        )
+        self._host_defaults = (
+            {} if self._host_initial is None else dict(self._host_initial.defaults)
+        )
+        self._host_section_editors: dict[str,HostControlPolicyEditor] = {}
         self._presentation_controls: dict[str, QtWidgets.QCheckBox] = {}
         self._layout_customizable = bool(section_layout_customizable)
         self._display_mode_initial = (
@@ -176,6 +190,17 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             focused_layout.setContentsMargins(6,6,6,6)
             focused_layout.addWidget(focused_editor,1)
             settings_tabs.addTab(focused_page,"Focused View")
+            if self._host_catalog is not None:
+                active_target = snapshot.state.cgh.selected_target
+                host_editor = HostControlPolicyEditor(
+                    catalog=self._host_catalog,
+                    policies=self._host_initial.sections.get(section_key,{}),
+                    inherited=self._host_defaults,
+                    active_targets=(active_target,) if snapshot.state.cgh.enabled else (),
+                    parent=settings_tabs,
+                )
+                self._host_section_editors[section_key] = host_editor
+                settings_tabs.addTab(host_editor,"Host Control")
 
             page_layout.addWidget(settings_tabs,1)
             self.section_tabs.addTab(
@@ -185,6 +210,14 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             self.section_tabs.setCurrentIndex(
                 section_keys.index(initial_section_key),
             )
+        if self._host_catalog is not None:
+            defaults_button = QtWidgets.QPushButton("Host Control — SLM defaults…")
+            defaults_button.setToolTip(
+                "Set shared host permissions and change categories. "
+                "Sections can inherit or override each setting."
+            )
+            defaults_button.clicked.connect(self._edit_host_defaults)
+            content_layout.addWidget(defaults_button)
         content_layout.addWidget(self.section_tabs,1)
 
         self._content_scroll.setWidget(content)
@@ -538,6 +571,46 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         keys = self._layout_initial_signature.section_keys
         return None if not keys else keys[-1]
 
+    def _edit_host_defaults(self) -> None:
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("SLM Host Control defaults")
+        dialog.resize(620,480)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        editor = HostControlPolicyEditor(
+            catalog=self._host_catalog,policies=self._host_defaults,parent=dialog,
+        )
+        layout.addWidget(editor)
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        result = dialog.exec_() if hasattr(dialog,"exec_") else dialog.exec()
+        if result == QtWidgets.QDialog.Accepted:
+            self._host_defaults = editor.policies()
+            for section_editor in self._host_section_editors.values():
+                section_editor.set_inherited(self._host_defaults)
+        dialog.deleteLater()
+
+    def changed_host_control(self) -> HostControlPreferences | None:
+        if self._host_initial is None:
+            return None
+        # Preserve unknown plugin entries on round-trip. They remain deny-only
+        # until a matching developer-supported catalog entry exists.
+        known = self._host_catalog.policy_groups()
+        defaults = {key:value for key,value in self._host_initial.defaults.items()
+                    if key not in known}
+        defaults.update(self._host_defaults)
+        sections = {
+            section:{key:value for key,value in policies.items() if key not in known}
+            for section,policies in self._host_initial.sections.items()
+        }
+        for section,editor in self._host_section_editors.items():
+            sections.setdefault(section,{}).update(editor.policies())
+        settings = HostControlPreferences(defaults=defaults,sections=sections)
+        return None if settings == self._host_initial else settings
+
     def changed_topologies(
         self,
     ) -> Mapping[str,Mapping[str,GroupTopology]]:
@@ -622,6 +695,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             self.changed_topologies()
             or self.changed_presentations()
             or self.changed_focused_editing()
+            or self.changed_host_control() is not None
             or self.changed_layout()
             or self.changed_display_mode()
             or self.changed_interaction_settings()
@@ -635,6 +709,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             },
             presentations=dict(self.changed_presentations()),
             focused_editing=dict(self.changed_focused_editing()),
+            host_control=self.changed_host_control(),
             layout=self.changed_layout(),
             display_mode=self.changed_display_mode(),
             interaction_settings=self.changed_interaction_settings(),
@@ -660,6 +735,8 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         display_mode: SectionsDisplayMode | None=None,
         interaction_settings: RuntimeViewInteractionSettings | None=None,
         focused_editing: Mapping[str,FocusedEditingPreferences] | None=None,
+        host_catalog=None,
+        host_control: HostControlPreferences | None=None,
         initial_section_key: str | None=None,
         title: str="SLM settings",
         parent: QtWidgets.QWidget | None=None,
@@ -672,6 +749,8 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             display_mode=display_mode,
             interaction_settings=interaction_settings,
             focused_editing=focused_editing,
+            host_catalog=host_catalog,
+            host_control=host_control,
             initial_section_key=initial_section_key,
             title=title,
             parent=parent,

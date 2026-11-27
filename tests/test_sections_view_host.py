@@ -250,3 +250,40 @@ def test_sections_view_host_uses_native_focused_view_text_toggle():
     finally:
         host.deleteLater()
         collection.deleteLater()
+
+
+def test_host_control_settings_inherit_and_group_policy_editor():
+    _app()
+    from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
+    from slmcore.application.host_parameters import build_host_parameter_catalog
+    from slmcore.setup import HostControlPreferences, HostParameterPolicy
+
+    runtime = _runtime()
+    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
+    focal = catalog.get(("patterns","lens_phase","params","focal_mm"))
+    group = catalog.get(("cgh","multi_foci","params","period_x_px"))
+    prefs = HostControlPreferences(defaults={
+        focal.policy_key:HostParameterPolicy("read","protected"),
+    })
+    dialog = SLMSectionsSettingsDialog(
+        section_snapshots=runtime.get_section_snapshots(),
+        host_catalog=catalog,host_control=prefs,initial_section_key="sec_1",
+    )
+    try:
+        editor = dialog._host_section_editors["sec_1"]
+        assert dialog.section_tabs.currentIndex() == 1
+        assert len(editor._rows) == 3  # one focal, two linked lattice groups
+        assert group.policy_key in editor._rows
+        access, category = editor._rows[focal.policy_key]
+        assert access.currentData() == "inherit"
+        assert not category.isEnabled()
+        assert "protected" in category.toolTip()
+        access.setCurrentIndex(access.findData("write"))
+        category.setCurrentIndex(category.findData("alignment"))
+        changes = dialog.changes()
+        assert changes.host_control.policy("sec_1",focal.policy_key).access.value == "write"
+        assert changes.host_control.policy("sec_0",focal.policy_key).access.value == "read"
+        group_access, _ = editor._rows[group.policy_key]
+        assert not group_access.model().item(group_access.findData("write")).isEnabled()
+    finally:
+        dialog.deleteLater()

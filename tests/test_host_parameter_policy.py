@@ -131,3 +131,29 @@ def test_invalid_preference_fields_are_rejected():
         HostControlPreferences(defaults={" ":HostParameterPolicy()})
     with pytest.raises(TypeError):
         HostControlPreferences.from_value({"sections":[]})
+
+
+def test_bulk_host_policy_edit_is_atomic_and_preserves_unknown_saved_entries():
+    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
+    focal_key = catalog.get(FOCAL).policy_key
+    unknown_key = "param:missing_plugin/control/params/x"
+    updates = []
+    existing = HostControlPreferences(defaults={
+        unknown_key: HostParameterPolicy("write", "protected"),
+    })
+    state = StartupPreferencesState(
+        SLMStartupPreferences(host_control=existing), updates.append,
+    )
+    state.set_host_control(HostControlPreferences(defaults={
+        unknown_key:existing.defaults[unknown_key],
+        focal_key:HostParameterPolicy("write","protected"),
+    },sections={"sec_1":{focal_key:HostParameterPolicy("read","normal")}}),
+        catalog=catalog,section_keys=("sec_0","sec_1"),
+    )
+    assert len(updates) == 1
+    assert state.host_control().defaults[unknown_key] == existing.defaults[unknown_key]
+    with pytest.raises(KeyError):
+        state.set_host_control(HostControlPreferences(defaults={
+            unknown_key:HostParameterPolicy("read","protected"),
+        }),catalog=catalog,section_keys=("sec_0","sec_1"))
+    assert len(updates) == 1
