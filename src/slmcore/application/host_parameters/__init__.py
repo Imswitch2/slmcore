@@ -1,5 +1,13 @@
-"""Read-only host parameter discovery; writes and overrides come in Patch 05."""
+"""Authorized host parameter discovery, policy and session override services."""
 from .catalog import HostParameterCatalog,HostParameterEntry,build_host_parameter_catalog
 from .policy import HostParameterPolicyResolver
+from .service import (
+    HostParameterService,HostParameterOverride,HostParameterResult,
+    HostParameterConflictError,
+)
 
-__all__ = ["HostParameterCatalog","HostParameterEntry","build_host_parameter_catalog","HostParameterPolicyResolver"]
+__all__ = [
+    "HostParameterCatalog","HostParameterEntry","build_host_parameter_catalog",
+    "HostParameterPolicyResolver","HostParameterService","HostParameterOverride",
+    "HostParameterResult","HostParameterConflictError",
+]

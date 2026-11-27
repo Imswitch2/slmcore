@@ -19,6 +19,7 @@ from .configuration import (
     PreparedConfigLoad,SLMConfigurationService,
 )
 from .control_mode import SLMControlMode
+from .host_parameters.service import HostParameterService
 from .runtime_factory import SLMRuntimeFactory
 from ..workspace.position_reference_store import PositionReferenceStore
 from .observation import ObservationPlaneService
@@ -154,6 +155,7 @@ class SLMSession:
         self._upload_pending = False
         self._last_upload_error: Exception | None = None
         self._config_fov_restore_active = False
+        self.host_parameters = HostParameterService(self)
 
         self.observation_planes = ObservationPlaneService(observation_plane_store)
         self.mappings = MappingService(
@@ -284,6 +286,7 @@ class SLMSession:
         self.geometry_calibration.prepare_runtime_change()
         self.observation_registration_calibration.prepare_runtime_change()
         self.runtime = runtime
+        self.host_parameters.replaced()
         self._upload_pending = False
         self._last_upload_error = None
         self._notify(
@@ -344,6 +347,9 @@ class SLMSession:
             self._config_fov_restore_active = False
 
         self._current_config_metadata = prepared.metadata
+        self.host_parameters.loaded(
+            prepared.config,failed_sections=commit.failed_section_snapshots,
+        )
         outcome = ConfigLoadOutcome(
             path=prepared.path,
             metadata=prepared.metadata,
@@ -445,10 +451,12 @@ class SLMSession:
     ):
         self._require_active()
         self._require_editor_mode()
+        config = self._create_application_config()
         metadata = self._require_configuration().save_config(
-            self._create_application_config(),name,info,overwrite=overwrite,
+            config,name,info,overwrite=overwrite,
         )
         self._current_config_metadata = metadata
+        self.host_parameters.saved(config)
         return metadata
 
     def compare_config(self,path: str):
@@ -560,6 +568,7 @@ class SLMSession:
         else:
             fast_path = None
         self._control_mode = SLMControlMode.FAST_CONFIG
+        self.host_parameters.fast_mode_activated()
         self._fast_config_path = fast_path
         self._notify("on_control_mode_changed",self._control_mode,fast_path)
         self.calibration.session_state_changed()
@@ -752,7 +761,7 @@ class SLMSession:
         self._require_editor_mode()
         self._require_section(section_key)
         policy = CorrectionMismatchPolicy.normalize(correction_mismatch_policy)
-        return self.runtime.apply_section_patch(
+        update = self.runtime.apply_section_patch(
             section_key,
             changes,
             lattice_lock_request=lattice_lock_request,
@@ -760,6 +769,9 @@ class SLMSession:
                 policy is CorrectionMismatchPolicy.USE_CURRENT
             ),
         )
+        if update is not None and not self.host_parameters.in_host_operation:
+            self.host_parameters.manual_patch(section_key,update.changed_paths)
+        return update
 
     def apply_section_topology(
         self,section_key: str,topologies: Mapping[str,GroupTopology],
