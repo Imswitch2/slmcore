@@ -102,6 +102,7 @@ class SectionSettingsManager(QtCore.QObject):
                     catalog=build_host_parameter_catalog(self.controller.runtime.registries),
                     section_keys=self.controller.runtime.section_keys,
                 )
+                self.controller._application_session.host_parameters.policy_changed()
             except Exception as error:
                 self.controller._emit_exception("SLM Host Control setting failed",error)
 

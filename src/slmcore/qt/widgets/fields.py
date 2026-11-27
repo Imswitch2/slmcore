@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from typing import (
     Any,
     Callable,
@@ -10,7 +12,7 @@ from typing import (
     Sequence,
 )
 
-from qtpy import QtCore,QtWidgets
+from qtpy import QtCore,QtGui,QtWidgets
 
 from ...core.engine.parameters.spec import ParamDisplayLevel,ParamSpec
 from ..application.interaction import ParameterCommitMode
@@ -52,6 +54,7 @@ class ParamField(QtWidgets.QWidget):
         self._unit_mode = self._canonical_unit
         self._canonical_value = definition.validate(definition.default)
         self._last_error = ""
+        self._host_override_tooltip = ""
         self._show_complementary = bool(show_complementary)
         self._updating_editor = False
         self._presentation_visible = True
@@ -153,6 +156,19 @@ class ParamField(QtWidgets.QWidget):
             )
         self._unit_mode = unit
         self._render()
+
+    @property
+    def host_override_active(self) -> bool:
+        return bool(self._host_override_tooltip)
+
+    def set_host_override(self,tooltip: str | None) -> None:
+        """Presentation-only host indicator; never alters the parameter value."""
+        text = str(tooltip or "").strip()
+        if text == self._host_override_tooltip:
+            return
+        self._host_override_tooltip = text
+        self._render()
+        self._refresh_tooltips()
 
     def refresh(self) -> None:
         self._render()
@@ -400,8 +416,18 @@ class ParamField(QtWidgets.QWidget):
         self._last_error = message
         if isinstance(self.editor,QtWidgets.QLineEdit):
             self.editor.setStyleSheet("" if valid else self._INVALID_STYLE)
-        self.editor.setToolTip(message or self.definition.tooltip or "")
+        self._refresh_tooltips()
         self.sigValidityChanged.emit(self.key,valid,message)
+
+    def _refresh_tooltips(self) -> None:
+        parts = [value for value in (
+            self._last_error,
+            self.definition.tooltip or "",
+            self._host_override_tooltip,
+        ) if value]
+        tooltip = "\n\n".join(parts)
+        self.editor.setToolTip(tooltip)
+        self.label.setToolTip(tooltip)
 
     def _render(self) -> None:
         if self.definition.hidden:
@@ -426,7 +452,18 @@ class ParamField(QtWidgets.QWidget):
             displayed = self._canonical_value
             label = self.definition.label_for(self.key)
 
-        if not isinstance(self.editor,QtWidgets.QCheckBox):
+        if self._host_override_tooltip:
+            if isinstance(self.editor,QtWidgets.QCheckBox):
+                # QCheckBox does not render rich text; keep a plain suffix.
+                self.editor.setText(f"{label} ●")
+            else:
+                accent = self.label.palette().color(QtGui.QPalette.Highlight).name()
+                self.label.setText(
+                    f'{escape(label)} <span style="color:{accent}">●</span>:'
+                )
+        elif isinstance(self.editor,QtWidgets.QCheckBox):
+            self.editor.setText(label)
+        else:
             self.label.setText(f"{label}:")
 
         blocker = QtCore.QSignalBlocker(self.editor)

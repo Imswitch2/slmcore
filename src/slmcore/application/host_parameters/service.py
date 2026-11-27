@@ -44,6 +44,13 @@ class HostParameterResult:
     warnings: tuple[str,...] = ()
 
 
+@dataclass(frozen=True)
+class HostParameterChange:
+    """Host-parameter status notification; not a second runtime update."""
+    reason: str
+    changed_paths: tuple[ParamPath,...] = ()
+
+
 class HostParameterService:
     """Session-local, default-deny host parameter interface."""
 
@@ -191,6 +198,10 @@ class HostParameterService:
                     source=source,
                 )
         self._notify_change(section_key,update)
+        self._emit_status(
+            section_key,"host_apply",
+            () if update is None else update.changed_paths,
+        )
         return HostParameterResult(
             update=update,requested=MappingProxyType(changes),
             effective=MappingProxyType(final),
@@ -226,6 +237,44 @@ class HostParameterService:
         for token in tokens:
             self._overrides.pop(token,None)
         self._notify_change(section_key,update)
+        self._emit_status(
+            section_key,"restore",
+            () if update is None else update.changed_paths,
+        )
+        return update
+
+    def restore_config(self,section_key,paths):
+        """Explicitly apply saved configuration values to named host parameters.
+
+        Unlike ``restore`` this is a requested Setup Mode ``config`` value
+        source: it works even after a manual edit has taken ownership and
+        cleared the temporary-override record. It never restores other fields.
+        """
+        paths = tuple(tuple(path) for path in paths)
+        if not paths:
+            return None
+        resolver = self._resolver(section_key)
+        baseline = self._baseline.get(section_key)
+        if baseline is None:
+            raise RuntimeError("Load or save a configuration before restoring parameters")
+        changes = {}
+        tokens = set()
+        for path in paths:
+            entry = self._check_writable(section_key,path,resolver)
+            changes[path] = baseline.get_parameter(path)
+            tokens.add((section_key,entry.policy_key))
+        self._host_depth += 1
+        try:
+            update = self._session.apply_section_patch(section_key,changes)
+        finally:
+            self._host_depth -= 1
+        for token in tokens:
+            self._overrides.pop(token,None)
+        self._notify_change(section_key,update)
+        self._emit_status(
+            section_key,"config_restore",
+            () if update is None else update.changed_paths,
+        )
         return update
 
     def restore_protected(self,section_key):
@@ -255,10 +304,13 @@ class HostParameterService:
         if not changed:
             return
         resolver = self._resolver(section_key)
+        cleared = False
         for path in changed:
             entry = resolver.catalog.get(path)
             if entry is not None:
-                self._overrides.pop((section_key,entry.policy_key),None)
+                cleared = self._overrides.pop((section_key,entry.policy_key),None) is not None or cleared
+        if cleared:
+            self._emit_status(section_key,"manual_takeover",changed)
 
     def loaded(self,config,*,failed_sections=()):
         """Commit baselines for successful sections only; failed loads keep theirs."""
@@ -267,26 +319,57 @@ class HostParameterService:
             if section_key in failed:
                 continue
             self._baseline[section_key] = section.state.clone()
-            for token in tuple(self._overrides):
-                if token[0] == section_key:
-                    self._overrides.pop(token,None)
+            affected = tuple(token for token in self._overrides if token[0] == section_key)
+            for token in affected:
+                self._overrides.pop(token,None)
+            self._emit_status(section_key,"config_loaded")
 
     def saved(self,config):
         self._baseline = {
             section:state.state.clone()
             for section,state in config.sections.items()
         }
+        affected = {section for section,_ in self._overrides}
         self._overrides.clear()
+        for section in sorted(affected):
+            self._emit_status(section,"config_saved")
 
     def fast_mode_activated(self):
         """Compiled frames, not editor parameters, control the SLM in Fast mode."""
+        affected = {section for section,_ in self._overrides}
         self._overrides.clear()
+        for section in sorted(affected):
+            self._emit_status(section,"fast_mode")
 
     def replaced(self):
         # Standalone topology/runtime replacement cannot retain old parameter
         # paths. Config loads rebind successful baselines subsequently.
+        affected = {section for section,_ in self._overrides}
         self._baseline.clear()
         self._overrides.clear()
+        for section in sorted(affected):
+            self._emit_status(section,"runtime_replaced")
+
+    def local_overrides(self,section_key):
+        """Trusted application/UI view, including overrides after permission changes.
+
+        External hosts use ``overrides`` which enforces read authorization.
+        """
+        return tuple(
+            override for (section,_),override in self._overrides.items()
+            if section == section_key
+        )
+
+    def policy_changed(self):
+        """Notify host consumers after a user changes persisted access policy."""
+        for section_key in self._session.runtime.section_keys:
+            self._emit_status(section_key,"policy_changed")
+
+    def _emit_status(self,section_key,reason,paths=()):
+        self._session._notify(
+            "on_host_parameters_changed",section_key,
+            HostParameterChange(str(reason),tuple(sorted(map(tuple,paths)))),
+        )
 
     def _notify_change(self,section_key,update):
         self._session._notify("on_section_refresh_requested",section_key)

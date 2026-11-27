@@ -3,11 +3,11 @@ from .catalog import HostParameterCatalog,HostParameterEntry,build_host_paramete
 from .policy import HostParameterPolicyResolver
 from .service import (
     HostParameterService,HostParameterOverride,HostParameterResult,
-    HostParameterConflictError,
+    HostParameterConflictError,HostParameterChange,
 )
 
 __all__ = [
     "HostParameterCatalog","HostParameterEntry","build_host_parameter_catalog",
     "HostParameterPolicyResolver","HostParameterService","HostParameterOverride",
-    "HostParameterResult","HostParameterConflictError",
+    "HostParameterResult","HostParameterConflictError","HostParameterChange",
 ]

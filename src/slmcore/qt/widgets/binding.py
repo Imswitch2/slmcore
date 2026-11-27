@@ -58,6 +58,13 @@ class ParameterBinding:
         self._refresh_form_links()
         return True
 
+    def set_host_override(self,path: ParamPath,tooltip: str | None) -> bool:
+        field = self.fields.get(tuple(path))
+        if field is None:
+            return False
+        field.set_host_override(tooltip)
+        return True
+
     def set_unit_mode(self,mode: str) -> None:
         for param_field in self.fields.values():
             if param_field.definition.conversion_available:

@@ -63,6 +63,7 @@ class SLMSessionCallbacks:
     on_frame_changed: Callable[[Any],None] = _noop
     on_transition_committed: Callable[[str,SectionStateTransition],None] = _noop
     on_section_refresh_requested: Callable[[str],None] = _noop
+    on_host_parameters_changed: Callable[[str,object],None] = _noop
     on_feedback_state_changed: Callable[[str],None] = _noop
     on_position_reference_changed: Callable[[str],None] = _noop
     on_cgh_computing_changed: Callable[[str,bool],None] = _noop

@@ -134,6 +134,7 @@ class SectionView(QtWidgets.QWidget):
         self._feedback_status: Any = None
         self._focused_editing = FocusedEditingPreferences()
         self._focused_editing_enabled = False
+        self._host_override_tooltips: dict[ParamPath,str] = {}
 
         self.content_layout = QtWidgets.QVBoxLayout(self)
         self.content_layout.setContentsMargins(4,4,4,4)
@@ -353,6 +354,7 @@ class SectionView(QtWidgets.QWidget):
             render_policy=self.render_policy,
         )
         group_view.set_unit_mode(self.unit_mode)
+        self._apply_host_overrides_to_group(group_view)
         group_view.set_action_handler(self._on_group_action)
         if isinstance(group_view,CghGroupView):
             group_view.set_target_lock_handler(
@@ -364,6 +366,21 @@ class SectionView(QtWidgets.QWidget):
             if self._feedback_status is not None:
                 group_view.apply_feedback_status(self._feedback_status)
         return group_view
+
+    def _apply_host_overrides_to_group(self,group_view: BaseGroupView) -> None:
+        for path,param_field in group_view.binding.fields.items():
+            param_field.set_host_override(
+                self._host_override_tooltips.get((group_view.state_key,) + tuple(path))
+            )
+
+    def set_host_overrides(self,tooltips: Mapping[ParamPath,str]) -> None:
+        """Reconcile all field markers from the authoritative session ledger."""
+        self._host_override_tooltips = {
+            tuple(path):str(tooltip)
+            for path,tooltip in dict(tooltips).items() if tooltip
+        }
+        for group_view in self.groups.values():
+            self._apply_host_overrides_to_group(group_view)
 
     def _on_group_action(
         self,action: str,options: Any,

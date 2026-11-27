@@ -27,6 +27,7 @@ from .interaction import (
     RuntimeViewInteractionSettings,
 )
 from .runtime_binding import SLMRuntimeViewBinding
+from .host_parameters import QtHostParameterFacade
 from .measurement_dispatcher import QtMeasurementDispatcher
 from .feedback.coordinator import FeedbackCoordinator
 from .geometry_calibration import GeometryCalibrationCoordinator
@@ -56,6 +57,8 @@ class SLMQtSession(QtCore.QObject):
     sigInteractionSettingsChanged = QtCore.Signal(object)
     sigControlModeChanged = QtCore.Signal(object)
     sigControlModeAvailabilityChanged = QtCore.Signal(bool)
+    sigHostParametersChanged = QtCore.Signal(str,object)
+    sigHostParameterOperationFailed = QtCore.Signal(str,object)
 
     def __init__(
         self,
@@ -89,11 +92,13 @@ class SLMQtSession(QtCore.QObject):
         self._interaction_settings = interaction_settings
         self._control_mode_available = True
         self._runtime_replacement_state = None
+        self.host_parameters = QtHostParameterFacade(self)
 
         callbacks = SLMSessionCallbacks(
             on_frame_changed=self.sigFrameChanged.emit,
             on_transition_committed=self._on_application_transition_committed,
             on_section_refresh_requested=self.synchronize_section,
+            on_host_parameters_changed=self._on_host_parameters_changed,
             on_feedback_state_changed=self._on_feedback_state_changed,
             on_position_reference_changed=self._on_position_reference_changed,
             on_cgh_computing_changed=self._on_application_cgh_computing_changed,
@@ -739,6 +744,26 @@ class SLMQtSession(QtCore.QObject):
             self._restore_section(section_key)
             raise
 
+    def _on_host_parameters_changed(self,section_key: str,event) -> None:
+        """Refresh override markers even after manual takeover or config load."""
+        if section_key in self.section_collection.section_keys:
+            self._refresh_host_override_markers(section_key)
+        self.sigHostParametersChanged.emit(section_key,event)
+
+    def _refresh_host_override_markers(self,section_key: str) -> None:
+        tooltips = {}
+        service = self._application_session.host_parameters
+        for override in service.local_overrides(section_key):
+            for path,saved in override.configuration_values.items():
+                actual = override.effective_values.get(path)
+                tooltips[path] = (
+                    "Temporary host override\n"
+                    f"Source: {override.source}\n"
+                    f"Effective: {actual!s}\n"
+                    f"Configuration: {saved!s}"
+                )
+        self.section_collection.section_view(section_key).set_host_overrides(tooltips)
+
     def _on_application_cgh_computing_changed(
         self,section_key: str,computing: bool,
     ) -> None:
@@ -952,6 +977,7 @@ class SLMQtSession(QtCore.QObject):
         return True
 
     def synchronize_section(self,section_key: str) -> None:
+        self._refresh_host_override_markers(section_key)
         self.section_collection.set_cgh_status(
             section_key,self.runtime.get_section_cgh_status(section_key),
         )
