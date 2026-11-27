@@ -29,10 +29,64 @@ class ConfigSaveDecision:
 
 
 def _add_change_review(layout, report, parent):
-    """One readable review, no internal CGH matrices or restoration controls."""
+    """Review live-state changes with a single prominent protected warning.
+
+    CGH target and feedback changes remain review-only: this dialog does not
+    become an editing interface or expose raw feedback matrices.
+    """
     selections = []
     if report is None:
         return selections
+
+    protected = [change for change in report.changes if change.category == "protected"]
+    choices = [change for change in protected
+               if change.path is not None
+               and change.group not in ("CGH target", "CGH feedback")
+               and (change.can_restore or change.temporary)]
+    if protected:
+        warning = QtWidgets.QWidget(parent)
+        warning_layout = QtWidgets.QVBoxLayout(warning)
+        warning_layout.setContentsMargins(4, 4, 4, 6)
+        warning_title = QtWidgets.QLabel("⚠ Protected parameters have changed",warning)
+        warning_title.setObjectName("protectedChangesWarning")
+        warning_title.setStyleSheet("color: #d97706; font-weight: bold;")
+        warning_layout.addWidget(warning_title)
+        explanation = QtWidgets.QLabel(warning)
+        explanation.setWordWrap(True)
+        warning_layout.addWidget(explanation)
+        for change in choices:
+            section_name = change.section_title or change.section
+            label = (
+                f"{section_name} — {change.label}: restore {change.previous}"
+                + (f" ({change.host_source})" if change.temporary else "")
+            )
+            checkbox = QtWidgets.QCheckBox(label,warning)
+            checkbox.setChecked(bool(change.temporary))
+            checkbox.setToolTip(
+                "Restores this ordinary parameter in the live SLM state before saving. "
+                "Other changes, including CGH corrections, remain untouched."
+            )
+            warning_layout.addWidget(checkbox)
+            selections.append((checkbox,change))
+
+        def update_explanation(_checked=None):
+            selected = sum(checkbox.isChecked() for checkbox,_ in selections)
+            remaining = len(protected) - selected
+            if choices:
+                explanation.setText(
+                    "Select the protected values to restore before saving. "
+                    f"{remaining} protected change(s) will remain in the saved configuration."
+                )
+            else:
+                explanation.setText(
+                    "These protected changes are review-only here. "
+                    "You can inspect them below before deciding whether to save."
+                )
+        for checkbox,_change in selections:
+            checkbox.toggled.connect(update_explanation)
+        update_explanation()
+        layout.addWidget(warning)
+
     title = QtWidgets.QLabel("Configuration changes")
     font = QtGui.QFont(title.font()); font.setBold(True); title.setFont(font)
     layout.addWidget(title)
@@ -45,7 +99,7 @@ def _add_change_review(layout, report, parent):
     for change in report.changes:
         section = sections.get(change.section)
         if section is None:
-            section = QtWidgets.QTreeWidgetItem(tree,(change.section,))
+            section = QtWidgets.QTreeWidgetItem(tree,(change.section_title or change.section,))
             sections[change.section] = section
         heading = "Temporary overrides" if change.temporary else change.group
         key = (change.section,heading)
@@ -69,30 +123,18 @@ def _add_change_review(layout, report, parent):
     if not report.changes and not report.compiled_frame_changed:
         QtWidgets.QTreeWidgetItem(tree,("No changes",))
     tree.expandAll()
-    tree.header().setStretchLastSection(True)
+    tree.header().setStretchLastSection(False)
+    for index in range(4):
+        tree.header().setSectionResizeMode(index,QtWidgets.QHeaderView.Interactive)
     tree.setMinimumHeight(175)
     layout.addWidget(tree,1)
 
-    choices = [change for change in report.changes
-               if change.path is not None and change.category == "protected"
-               and (change.can_restore or change.temporary)]
-    if choices:
-        group_box = QtWidgets.QGroupBox("Protected parameters",parent)
-        options = QtWidgets.QVBoxLayout(group_box)
-        for change in choices:
-            label = (
-                f"{change.section}: restore {change.label} to {change.previous}"
-                + (f" (temporary override: {change.host_source})" if change.temporary else "")
-            )
-            checkbox = QtWidgets.QCheckBox(label)
-            checkbox.setChecked(bool(change.temporary))
-            checkbox.setToolTip(
-                "Restores this parameter in the live SLM state before saving. "
-                "It does not restore CGH feedback or other alignment changes."
-            )
-            options.addWidget(checkbox)
-            selections.append((checkbox,change))
-        layout.addWidget(group_box)
+    # Proportional initial sizing; the user can subsequently resize each column.
+    def set_initial_widths():
+        width = max(tree.viewport().width(), 500)
+        for index,fraction in enumerate((0.22, 0.34, 0.22, 0.22)):
+            tree.setColumnWidth(index,int(width*fraction))
+    QtCore.QTimer.singleShot(0,set_initial_widths)
     return selections
 
 

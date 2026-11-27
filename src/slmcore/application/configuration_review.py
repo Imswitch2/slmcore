@@ -12,6 +12,8 @@ import numpy as np
 
 from ..setup.host_control import HostChangeCategory, HostControlPreferences
 from .host_parameters.catalog import build_host_parameter_catalog
+from .parameter_labels import parameter_display_name, path_display_name
+from ..core.engine.parameters.spec import make_display_name
 
 
 def same_value(a: Any, b: Any) -> bool:
@@ -74,6 +76,7 @@ class ConfigurationChange:
     path: tuple[str, ...] | None = None
     host_source: str | None = None
     can_restore: bool = False
+    section_title: str | None = None
 
     @property
     def temporary(self) -> bool:
@@ -113,6 +116,14 @@ def build_configuration_change_report(
         for override in overrides for path in override.configuration_values
     }
     changes = []
+    titles = {
+        key: (
+            item.presentation.title
+            or (saved.sections[key].presentation.title if key in saved.sections else None)
+            or f"Section {index + 1}"
+        )
+        for index, (key, item) in enumerate(sorted(live.sections.items()))
+    }
 
     def add(section, group, label, old, new, *, path=None):
         if same_value(old, new):
@@ -132,7 +143,7 @@ def build_configuration_change_report(
         changes.append(ConfigurationChange(
             section, group, label, short_value(old), short_value(new),
             category, canonical, None if override is None else override.source,
-            can_restore and override is None,
+            can_restore and override is None, titles.get(section, section),
         ))
 
     for section in sorted(saved.sections.keys() | live.sections.keys()):
@@ -145,16 +156,23 @@ def build_configuration_change_report(
         for path, previous, current in _walk(old_state, new_state):
             if path[0] == "cgh":
                 if path[1:2] == ("selected_target",):
-                    add(section, "CGH target", "Selected target", previous, current)
+                    add(
+                        section, "CGH target", "Selected target",
+                        make_display_name(previous) if isinstance(previous,str) else previous,
+                        make_display_name(current) if isinstance(current,str) else current,
+                        path=("cgh","selected_target"),
+                    )
                 elif len(path) >= 4 and path[1] == "items":
                     target = path[2]
-                    name = " / ".join((target,) + path[3:])
-                    add(section, "CGH target", name, previous, current, path=_canonical(path))
+                    canonical = _canonical(path)
+                    name = parameter_display_name(canonical,catalog) if canonical[-1] not in ("lock_state",) else path_display_name(path)
+                    add(section, "CGH target", name, previous, current, path=canonical)
                 else:
-                    add(section, "CGH target", "CGH " + " / ".join(path[1:]), previous, current)
+                    add(section, "CGH target", path_display_name(path), previous, current)
             else:
-                label = " / ".join(path)
-                add(section, "Parameters", label, previous, current, path=_canonical(path))
+                canonical = _canonical(path)
+                label = parameter_display_name(canonical,catalog) if catalog and catalog.get(canonical) else path_display_name(path)
+                add(section, "Parameters", label, previous, current, path=canonical)
 
         old_cgh, new_cgh = old.get("cgh_session"), new.get("cgh_session")
         if not same_value(old_cgh, new_cgh):

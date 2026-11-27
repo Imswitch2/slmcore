@@ -12,6 +12,7 @@ from ..engine.section import SectionContext
             1,int,step=1,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
     },
 )
@@ -44,11 +45,13 @@ def vortex(context:SectionContext, charge: int = 1):
     params={
         "radius_px":ParamSpec(
             100,int,min_value=0,step=1,editor=EditorKind.SPIN_BOX,
+            host_exposable=True,
         ),
         "phase_shift":ParamSpec(
             3.14,float,step=0.1,decimals=2,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
     },
 )
@@ -83,6 +86,7 @@ def top_hat(context:SectionContext, radius_px: int, phase_shift: float =3.14):
             3.14,float,step=0.1,decimals=2,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
     },
 )
@@ -117,6 +121,7 @@ def half_moon_x(context:SectionContext, phase_shift: float =3.14):
             3.14,float,step=0.1,decimals=2,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
     },
 )

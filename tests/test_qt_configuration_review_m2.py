@@ -48,3 +48,36 @@ def test_semantic_review_no_cgh_restoration_controls():
         assert tree is not None and tree.topLevelItemCount() == 1
     finally:
         widget.deleteLater()
+
+
+def test_protected_warning_uses_friendly_section_name_and_rebalanced_columns():
+    app = _app()
+    from qtpy import QtWidgets, QtCore
+    from slmcore.qt.configuration.dialogs import _add_change_review
+    from slmcore.application.configuration_review import ConfigurationChange, ConfigurationChangeReport
+    dialog = QtWidgets.QDialog()
+    layout = QtWidgets.QVBoxLayout(dialog)
+    try:
+        report = ConfigurationChangeReport((
+            ConfigurationChange("sec_0","Parameters","Focal (mm)","225","180",
+                                category="protected",path=("patterns","lens_phase","params","focal_mm"),
+                                can_restore=True,section_title="405 multifoci"),
+            ConfigurationChange("sec_0","CGH target","Multi Foci — Period X (px)","6","7",
+                                category="protected",path=("cgh","multi_foci","params","period_x_px"),
+                                section_title="405 multifoci"),
+        ))
+        selected = _add_change_review(layout,report,dialog)
+        assert len(selected) == 1
+        assert "405 multifoci" in selected[0][0].text()
+        warning = dialog.findChild(QtWidgets.QLabel,"protectedChangesWarning")
+        assert warning is not None and "Protected parameters" in warning.text()
+        tree = dialog.findChild(QtWidgets.QTreeWidget)
+        assert tree.topLevelItem(0).text(0) == "405 multifoci"
+        assert tree.topLevelItem(0).childCount() > 0
+        dialog.show()
+        app.processEvents()
+        widths = [tree.columnWidth(i) for i in range(4)]
+        assert widths[1] > widths[0] and widths[0] == widths[2]
+    finally:
+        dialog.close()
+        dialog.deleteLater()

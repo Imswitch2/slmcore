@@ -157,8 +157,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             slm_layout.addWidget(self._create_display_group())
         slm_layout.addWidget(self._create_layout_group())
         if self._host_catalog is not None:
-            host_label = self._host_name or "Host"
-            host_box = QtWidgets.QGroupBox(f"{host_label} Control — SLM-wide settings")
+            host_box = QtWidgets.QGroupBox("Parameter Policies — SLM-wide settings")
             host_layout = QtWidgets.QVBoxLayout(host_box)
             host_layout.setContentsMargins(8,8,8,8)
             self._host_default_editor = HostControlPolicyEditor(
@@ -180,7 +179,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         section_layout.setContentsMargins(8,8,8,8)
         section_layout.setSpacing(8)
         description = QtWidgets.QLabel(
-            "Configure each section's structure, Focused View and Host Control."
+            "Configure each section's Structure, Focused View and Parameter Policies."
         )
         description.setWordWrap(True)
         section_layout.addWidget(description)
@@ -247,7 +246,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
                     host_name=self._host_name,parent=settings_tabs,
                 )
                 self._host_section_editors[section_key] = host_editor
-                settings_tabs.addTab(host_editor,f"{self._host_name or 'Host'} Control")
+                settings_tabs.addTab(host_editor,"Parameter Policies")
 
             page_layout.addWidget(settings_tabs,1)
             self.section_tabs.addTab(

@@ -22,8 +22,8 @@ def _escape(segment: str) -> str:
 
 
 def policy_key_for_path(path: ParamPath,spec: ParamSpec) -> str:
-    if not path or not spec.host_exposable:
-        raise ValueError("Policy keys require an eligible parameter path")
+    if not path:
+        raise ValueError("Policy keys require a parameter path")
     if spec.host_group:
         return "group:" + "/".join(map(_escape,path[:-1])) + ":" + _escape(spec.host_group)
     return "param:" + "/".join(map(_escape,path))
@@ -90,11 +90,10 @@ def build_host_parameter_catalog(
     *,
     runtime: Any = None,
 ) -> HostParameterCatalog:
-    """Discover registered parameters, including inactive/unselected CGH targets.
+    """Discover *all* registered ParamSpecs for policies and save review.
 
-    A runtime is optional: without one, settings can still show the complete
-    developer-eligible schema. ``available`` only indicates a presently active
-    and addressable parameter, *not* host authorization (Patch 03).
+    Developer eligibility (``host_exposable``) is checked separately when
+    authorizing host access. Inactive and unselected items remain discoverable.
     """
     if not isinstance(registries,SLMRegistries):
         raise TypeError("registries must be SLMRegistries")
@@ -108,8 +107,6 @@ def build_host_parameter_catalog(
     entries = []
     for parameter in template.iter_parameters():
         spec = parameter.spec
-        if not spec.host_exposable:
-            continue
         path = parameter.path
         exists = path in present
         entries.append(HostParameterEntry(

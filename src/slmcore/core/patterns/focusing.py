@@ -13,6 +13,7 @@ from ..engine.section import SectionContext
             225,float,step=1.0,decimals=1,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             host_exposable=True,
+            label="Focal (mm)",
         ),
     },
 )

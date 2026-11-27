@@ -272,14 +272,14 @@ def test_host_control_uses_optional_host_name_to_explain_permissions():
         slm_editor = dialog._host_default_editor
         section_editor = dialog._host_section_editors["sec_0"]
         assert "ImSwitch can read or change" in slm_editor.description_label.text()
-        assert "ImSwitch can read or change" in section_editor.description_label.text()
+        assert "ImSwitch access" not in section_editor.description_label.text() and "ImSwitch" in section_editor.description_label.text()
         assert slm_editor.tree.headerItem().text(1) == "ImSwitch access"
         assert any(
-            box.title() == "ImSwitch Control — SLM-wide settings"
+            box.title() == "Parameter Policies — SLM-wide settings"
             for box in dialog.findChildren(QtWidgets.QGroupBox)
         )
         section_tab = dialog.section_tabs.widget(0).findChild(QtWidgets.QTabWidget)
-        assert section_tab.tabText(2) == "ImSwitch Control"
+        assert section_tab.tabText(2) == "Parameter Policies"
     finally:
         dialog.deleteLater()
 
@@ -319,7 +319,7 @@ def test_host_control_settings_use_slm_settings_and_customize_per_section():
         assert len(dialog.findChildren(type(dialog._host_default_editor))) == 3
 
         editor = dialog._host_section_editors["sec_1"]
-        assert len(editor._rows) == 3  # one focal, two linked lattice groups
+        assert len(editor._rows) > 30  # complete ParamSpec catalog, with one row per linked group
         assert group.policy_key in editor._rows
         access, category = editor._rows[focal.policy_key]
         scope_button = editor._scope_buttons[focal.policy_key]

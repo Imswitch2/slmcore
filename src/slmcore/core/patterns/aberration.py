@@ -29,6 +29,7 @@ ZERNIKE_PARAMS = {
     key:ParamSpec(
         0.0,float,step=0.01,decimals=2,
         editor=EditorKind.DOUBLE_SPIN_BOX,
+        host_exposable=True,
     )
     for key in ZERNIKE_DEFS
 }

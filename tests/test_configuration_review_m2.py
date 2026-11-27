@@ -66,7 +66,7 @@ def test_target_changes_explicit_and_no_restoration(tmp_path):
     target.params.set_param_value("period_x_px",12.0)
     report = build_configuration_change_report(original,changed)
     targets = [change for change in report.changes if change.group == "CGH target"]
-    assert any("period_x_px" in change.label for change in targets)
+    assert any("Multi Foci — Period X (px)" == change.label for change in targets)
     assert all(not change.can_restore for change in targets)
 
 

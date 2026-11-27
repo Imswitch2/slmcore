@@ -28,13 +28,13 @@ class HostParameterPolicyResolver:
 
     def may_read(self,section_key: str,path: tuple[str,...]) -> bool:
         entry = self.catalog.get(tuple(path))
-        return bool(entry is not None and entry.available and
+        return bool(entry is not None and entry.spec.host_exposable and entry.available and
                     self.effective(section_key,path).access in
                     (HostParameterAccess.READ,HostParameterAccess.WRITE))
 
     def may_write(self,section_key: str,path: tuple[str,...]) -> bool:
         entry = self.catalog.get(tuple(path))
-        return bool(entry is not None and entry.available and
+        return bool(entry is not None and entry.spec.host_exposable and entry.available and
                     self.effective(section_key,path).access is HostParameterAccess.WRITE)
 
     def authorized_entries(
@@ -42,6 +42,6 @@ class HostParameterPolicyResolver:
     ) -> tuple[HostParameterEntry,...]:
         """Only opt-in metadata; inactive items may be listed but not accessed."""
         return tuple(entry for entry in self.catalog.entries
-                     if (include_unavailable or entry.available)
+                     if entry.spec.host_exposable and (include_unavailable or entry.available)
                      and self.effective(section_key,entry.path).access
                      in (HostParameterAccess.READ,HostParameterAccess.WRITE))

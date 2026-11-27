@@ -27,26 +27,27 @@ def test_host_metadata_is_opt_in_and_dataclass_metadata_roundtrips():
     assert spec.host_exposable and spec.host_group == "geometry"
 
 
-def test_catalog_exposes_only_opted_in_registry_values_and_groups_lattice():
+def test_catalog_discovers_all_specs_and_groups_lattice_independently_of_access():
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    path = ("patterns","lens_phase","params","focal_mm")
-    focal = catalog.get(path)
-    assert focal is not None
-    assert focal.spec.ptype is float
-    assert not focal.available
-    assert focal.policy_key.startswith("param:")
+    focal = catalog.get(("patterns","lens_phase","params","focal_mm"))
+    assert focal is not None and focal.spec.host_exposable
+    assert focal.spec.ptype is float and not focal.available
+    assert focal.label == "Focal (mm)"
+    geometry = {"period_x_px","period_y_px","fov_x_px","fov_y_px","n_foci_x","n_foci_y"}
     for target in ("multi_foci","multi_foci_vector"):
-        members = [entry for entry in catalog.entries
+        entries = [entry for entry in catalog.entries
                    if entry.path[:3] == ("cgh",target,"params")]
-        assert {entry.path[-1] for entry in members} == {
-            "period_x_px","period_y_px","fov_x_px","fov_y_px","n_foci_x","n_foci_y"
-        }
-        assert len({entry.policy_key for entry in members}) == 1
-    assert catalog.get(("cgh","multi_foci","params","stagger")) is None
-    assert catalog.get(("optics","wavelength_nm")) is None
-    assert catalog.get(("cgh","multi_foci","params","square")) is None
-    groups = catalog.policy_groups()
-    assert len(groups) == 3  # focal and two independent target geometry groups
+        group_members = [entry for entry in entries if entry.spec.host_group == "lattice_geometry"]
+        assert {entry.path[-1] for entry in group_members} == geometry
+        assert len({entry.policy_key for entry in group_members}) == 1
+        assert catalog.get(("cgh",target,"params","square")) is not None
+    assert catalog.get(("optics","wavelength_nm")).spec.host_exposable
+    assert catalog.get(("optics","pupil_radius_px")).spec.host_exposable
+    assert catalog.get(("patterns","linear_phase","params","period_x")).spec.host_exposable
+    assert catalog.get(("aberrations","zernike","params","defocus")).spec.host_exposable
+    assert catalog.get(("corrections","apply_correction_pattern")).spec.host_exposable
+    assert not catalog.get(("patterns","linear_phase","params","active")).spec.host_exposable
+    assert len(catalog.policy_groups()) > 30
 
 
 def test_registry_catalog_survives_section_target_removal():

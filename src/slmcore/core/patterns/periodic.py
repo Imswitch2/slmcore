@@ -30,24 +30,29 @@ _LINEAR_PHASE_DECIMALS_BY_UNIT = {
     params={
         "period_x":ParamSpec(
             0,int,step=1,editor=EditorKind.SPIN_BOX,
+            host_exposable=True,
         ),
         "period_y":ParamSpec(
             0,int,step=1,editor=EditorKind.SPIN_BOX,
+            host_exposable=True,
         ),
         "phase_offset":ParamSpec(
             0,float,step=0.1,decimals=2,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
         "duty_x":ParamSpec(
             0.5,float,min_value=0.0,max_value=1.0,step=0.05,decimals=2,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
         "duty_y":ParamSpec(
             0.5,float,min_value=0.0,max_value=1.0,step=0.05,decimals=2,
             editor=EditorKind.DOUBLE_SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
     },
 )
@@ -87,17 +92,21 @@ def binary_grating(
     params={
         "period_x":ParamSpec(
             0,int,step=1,editor=EditorKind.SPIN_BOX,
+            host_exposable=True,
         ),
         "period_y":ParamSpec(
             0,int,step=1,editor=EditorKind.SPIN_BOX,
+            host_exposable=True,
         ),
         "power_x":ParamSpec(
             1,int,step=1,editor=EditorKind.SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
         "power_y":ParamSpec(
             1,int,step=1,editor=EditorKind.SPIN_BOX,
             display_level=ParamDisplayLevel.ADVANCED,
+            host_exposable=True,
         ),
     },
 )
@@ -141,6 +150,7 @@ def sinusoidal_grating(
             converter=PeriodDisplacementConverter(axis="x"),
             editor=EditorKind.SPIN_BOX,
             converted_label = "Displacement X (um)",
+            host_exposable=True,
         ),
         "period_y":ParamSpec(
             0,int,
@@ -149,6 +159,7 @@ def sinusoidal_grating(
             converter=PeriodDisplacementConverter(axis="y"),
             editor=EditorKind.SPIN_BOX,
             converted_label = "Displacement Y (um)",
+            host_exposable=True,
         ),
     },
 )

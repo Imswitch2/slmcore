@@ -22,10 +22,10 @@ from ..state.loading import ConfigPath,ConfigWarning
 class OpticsState(StaticGroupState):
     GROUP_KEY: ClassVar[str] = "optics"
 
-    wavelength_nm: int = param_field(488,min_value=350,max_value=1200)
-    pupil_radius_px: int = param_field(0,min_value=0)
-    center_offset_x_px: int = param_field(0)
-    center_offset_y_px: int = param_field(0)
+    wavelength_nm: int = param_field(488,min_value=350,max_value=1200,host_exposable=True)
+    pupil_radius_px: int = param_field(0,min_value=0,host_exposable=True)
+    center_offset_x_px: int = param_field(0,host_exposable=True)
+    center_offset_y_px: int = param_field(0,host_exposable=True)
 
 
 @dataclass
@@ -33,8 +33,8 @@ class CorrectionsState(StaticGroupState):
     GROUP_KEY: ClassVar[str] = "corrections"
 
     active: bool = param_field(True,role=ParamRole.ACTIVE)
-    apply_correction_pattern: bool = param_field(True)
-    apply_twopi_value: bool = param_field(True)
+    apply_correction_pattern: bool = param_field(True,host_exposable=True)
+    apply_twopi_value: bool = param_field(True,host_exposable=True)
 
 
 _PATTERN_ACTIVE_SPEC = ParamSpec(

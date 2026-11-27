@@ -50,6 +50,11 @@ class ConfigControls(QtWidgets.QWidget):
         # A display-only marker: never alter combo itemText()/stored paths,
         # which the config name/filename lookup already relies on.
         self.dirty_marker = QtWidgets.QLabel("*")
+        marker_font = self.dirty_marker.font()
+        marker_font.setBold(True)
+        marker_font.setPointSize(max(marker_font.pointSize(), 15))
+        self.dirty_marker.setFont(marker_font)
+        self.dirty_marker.setStyleSheet("QLabel { color: #d97706; }")
         self.dirty_marker.setToolTip("Unsaved configuration changes")
         self.dirty_marker.setVisible(False)
         row.addWidget(self.dirty_marker)

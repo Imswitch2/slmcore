@@ -1,4 +1,4 @@
-"""Compact host-access policy editor, independent of CGH state editing.
+"""Parameter-policy editor, independent of CGH state editing.
 
 The registry catalog defines the *policy rows*. A linked host group is one
 row and therefore can never receive conflicting per-member permissions.
@@ -38,6 +38,7 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
         self._inherited = None if inherited is None else dict(inherited)
         self._policies = dict(policies)
         self._rows = {}
+        self._developer_eligible = {}
         self._scope_buttons = {}
         self._customized = set()
         self._active_targets = set(active_targets)
@@ -47,15 +48,16 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
         actor = self._host_name or "an external application"
         if self._inherited is None:
             message = (
-                f"Choose which SLM parameters {actor} can read or change "
-                "directly through its controls and workflows. "
-                "Sections use these settings unless customized."
+                "Classify parameter changes as Alignment, Normal or Protected, "
+                f"and choose which settings {actor} can read or change directly "
+                "through its controls and workflows. "
+                "Sections use these SLM-wide policies unless customized."
             )
         else:
             message = (
-                f"Choose which SLM parameters {actor} can read or change "
-                "for this section. By default, the SLM-wide settings apply; "
-                "use Customize only where this section should differ."
+                "This section uses the SLM-wide parameter policies by default. "
+                "Choose Customize to change a parameter's protection category "
+                f"or, where supported, its {actor} access."
             )
         note = QtWidgets.QLabel(message)
         note.setTextFormat(QtCore.Qt.PlainText)
@@ -87,29 +89,37 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
 
         parents = {}
         for policy_key, members in catalog.policy_groups().items():
+            if all(member.spec.hidden for member in members):
+                continue  # Internal canonicalization auxiliaries are not user settings.
             sample = members[0]
             path = sample.path
             domain = {
                 "patterns": "Patterns", "aberrations": "Aberrations",
                 "cgh": "CGH targets / algorithms",
             }.get(path[0], path[0].replace("_", " ").title())
-            item_name = path[1].replace("_", " ").title() if len(path) > 1 else "General"
-            parent_key = (domain, item_name)
-            if parent_key not in parents:
-                group_parent = parents.get((domain,))
-                if group_parent is None:
-                    group_parent = QtWidgets.QTreeWidgetItem(tree, [domain])
-                    parents[(domain,)] = group_parent
-                parents[parent_key] = QtWidgets.QTreeWidgetItem(group_parent, [item_name])
+            group_parent = parents.get((domain,))
+            if group_parent is None:
+                group_parent = QtWidgets.QTreeWidgetItem(tree, [domain])
+                parents[(domain,)] = group_parent
+            # Flat sections (optics, corrections) have no registered item layer.
+            if len(path) <= 2:
+                item_parent = group_parent
+            else:
+                from ...core.engine.parameters.spec import make_display_name
+                item_name = make_display_name(path[1])
+                parent_key = (domain, item_name)
+                if parent_key not in parents:
+                    parents[parent_key] = QtWidgets.QTreeWidgetItem(group_parent,[item_name])
+                item_parent = parents[parent_key]
             label = (
                 sample.spec.host_group.replace("_", " ").title()
                 if sample.spec.host_group else sample.label
             )
-            item = QtWidgets.QTreeWidgetItem(parents[parent_key], [label])
+            item = QtWidgets.QTreeWidgetItem(item_parent, [label])
             members_description = "\n".join(entry.label for entry in members)
             if len(members) > 1:
                 item.setToolTip(0, "Linked parameters (shared policy):\n" + members_description)
-            if path[0] == "cgh" and self._active_targets and path[1] not in self._active_targets:
+            if path[0] == "cgh" and len(path) >= 4 and self._active_targets and path[1] not in self._active_targets:
                 item.setText(0, label + " (inactive)")
                 item.setToolTip(0, item.toolTip(0) + "\nThe target is not active in this section.")
 
@@ -124,6 +134,13 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
             for choice_label, value in CATEGORY_CHOICES:
                 category.addItem(choice_label, value)
             self._rows[policy_key] = (access, category)
+            eligible = all(member.spec.host_exposable for member in members)
+            self._developer_eligible[policy_key] = eligible
+            if not eligible:
+                access.clear()
+                access.addItem("Not available",HostParameterAccess.NONE.value)
+                access.setEnabled(False)
+                access.setToolTip("This parameter is not supported by the public application API. Its change category is still configurable.")
             tree.setItemWidget(item, 1, access)
             tree.setItemWidget(item, 2, category)
 
@@ -147,6 +164,8 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
 
     def _set_values(self, key, policy: HostParameterPolicy) -> None:
         access, category = self._rows[key]
+        if not self._developer_eligible[key]:
+            policy = HostParameterPolicy(HostParameterAccess.NONE, policy.category)
         old_access = access.blockSignals(True)
         old_category = category.blockSignals(True)
         try:
@@ -165,18 +184,20 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
             self._set_values(
                 key, self._inherited.get(key, HostParameterPolicy()),
             )
-        access.setEnabled(custom)
+        access.setEnabled(custom and self._developer_eligible[key])
         category.setEnabled(custom)
         button = self._scope_buttons[key]
         if custom:
             button.setText("Use SLM settings")
             button.setToolTip("Remove this section's customization and use the SLM-wide policy.")
-            access.setToolTip("Customized for this section.")
+            if self._developer_eligible[key]:
+                access.setToolTip("Customized for this section.")
             category.setToolTip("Customized for this section.")
         else:
             button.setText("Customize")
             button.setToolTip("Give this section its own permission and change category.")
-            access.setToolTip("Uses the SLM-wide Host Control setting.")
+            if self._developer_eligible[key]:
+                access.setToolTip("Uses the SLM-wide Host Control setting.")
             category.setToolTip("Uses the SLM-wide Host Control setting.")
 
     def _toggle_custom(self, key) -> None:
@@ -219,7 +240,10 @@ class HostControlPolicyEditor(QtWidgets.QWidget):
         for key, (access, category) in self._rows.items():
             if self._inherited is not None and key not in self._customized:
                 continue
-            policy = HostParameterPolicy(access.currentData(), category.currentData())
+            policy = HostParameterPolicy(
+                access.currentData() if self._developer_eligible[key] else HostParameterAccess.NONE,
+                category.currentData(),
+            )
             if self._inherited is None and policy == HostParameterPolicy():
                 continue
             result[key] = policy
