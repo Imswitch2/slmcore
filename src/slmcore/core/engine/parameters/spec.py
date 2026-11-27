@@ -195,6 +195,8 @@ def param_field(
     hidden: bool = False,
     layout_group: str | None = None,
     links: Iterable[ParamLink] = (),
+    host_exposable: bool = False,
+    host_group: str | None = None,
 ):
     """Declare a fixed typed parameter on a dataclass state."""
     options = {
@@ -217,6 +219,8 @@ def param_field(
         "hidden":hidden,
         "layout_group":layout_group,
         "links":tuple(links),
+        "host_exposable":host_exposable,
+        "host_group":host_group,
     }
     return field(default=default,metadata={PARAM_OPTIONS_KEY:options})
 
@@ -332,6 +336,10 @@ class ParamSpec:
     layout_group: str | None = None
     links: tuple[ParamLink, ...] = ()
 
+    # Developer opt-in for the future host API; user permissions are separate.
+    host_exposable: bool = False
+    host_group: str | None = None
+
     def __post_init__(self) -> None:
         if self.converter is not None:
             if self.step is not None:
@@ -393,6 +401,15 @@ class ParamSpec:
                 raise TypeError(
                     "ParamSpec links must contain ParamLink instances"
                 )
+        if not isinstance(self.host_exposable,bool):
+            raise TypeError("host_exposable must be a boolean")
+        if self.host_group is not None:
+            if not isinstance(self.host_group,str) or not self.host_group.strip():
+                raise ValueError("host_group must be a non-empty string")
+            if not self.host_exposable:
+                raise ValueError("host_group requires host_exposable=True")
+            object.__setattr__(self,"host_group",self.host_group.strip())
+
         # validate layout
         if self.layout_group is not None:
             group = str(self.layout_group).strip()

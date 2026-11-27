@@ -73,6 +73,53 @@ class StartupPreferencesState:
             focused.pop(section,None)
         self._commit(replace(self._value,focused_editing=focused))
 
+    def host_control(self):
+        """Current per-SLM and per-section host permission preferences."""
+        return self._value.host_control
+
+    @staticmethod
+    def _checked_host_policy_key(policy_key: str,catalog) -> str:
+        key = str(policy_key)
+        if key not in catalog.policy_groups():
+            raise KeyError(f"Unknown or unsupported host policy key {key!r}")
+        return key
+
+    def set_host_control_default(self,policy_key: str,value: Any,*,catalog) -> None:
+        """Update one SLM-level entry; None removes it (default-deny)."""
+        from ..setup import HostControlPreferences,HostParameterPolicy
+        key = self._checked_host_policy_key(policy_key,catalog)
+        defaults = dict(self._value.host_control.defaults)
+        if value is None:
+            defaults.pop(key,None)
+        else:
+            defaults[key] = HostParameterPolicy.from_value(value)
+        old = self._value.host_control
+        self._commit(replace(self._value,host_control=HostControlPreferences(
+            defaults=defaults,sections=old.sections,
+        )))
+
+    def set_host_control_override(
+        self,section_key: str,policy_key: str,value: Any,*,catalog,
+    ) -> None:
+        """Sparse section override; None returns this policy to inheritance."""
+        from ..setup import HostControlPreferences,HostParameterPolicy
+        section = str(section_key).strip()
+        if not section:
+            raise ValueError("section_key cannot be empty")
+        key = self._checked_host_policy_key(policy_key,catalog)
+        old = self._value.host_control
+        sections = {name:dict(policies) for name,policies in old.sections.items()}
+        selected = sections.setdefault(section,{})
+        if value is None:
+            selected.pop(key,None)
+            if not selected:
+                sections.pop(section,None)
+        else:
+            selected[key] = HostParameterPolicy.from_value(value)
+        self._commit(replace(self._value,host_control=HostControlPreferences(
+            defaults=old.defaults,sections=sections,
+        )))
+
     def feedback_orientation_default(self,section_key: str) -> str:
         settings = self._value.feedback_orientations.get(str(section_key))
         return "identity" if settings is None else settings.default

@@ -128,6 +128,7 @@ from .setup import (
     FOVMappingCorrectionPreferences,
     FocusedEditingPreferences,
     SLMStartupPreferences,
+    HostParameterAccess,HostChangeCategory,HostParameterPolicy,HostControlPreferences,
     load_slm_setup_file,
     save_slm_startup_preferences,
 )
@@ -256,6 +257,8 @@ __all__ = [
     "FeedbackOrientationPreferences",
     "FOVMappingCorrectionPreferences",
     "SLMStartupPreferences",
+    "HostParameterAccess","HostChangeCategory",
+    "HostParameterPolicy","HostControlPreferences",
     "SLMWorkspace",
     "StartupPreferencesState",
     "StartupRuntime",

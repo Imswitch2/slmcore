@@ -54,6 +54,7 @@ BASE_LATTICE_PARAMS = {
         decimals_by_unit=_PERIOD_DECIMALS_BY_UNIT,
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "Period X (um)",
+        host_exposable=True,host_group="lattice_geometry",
         layout_group="period",
         links=ParamLink(
             target="period_y_px",
@@ -68,6 +69,7 @@ BASE_LATTICE_PARAMS = {
         decimals_by_unit=_PERIOD_DECIMALS_BY_UNIT,
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "Period Y (um)",
+        host_exposable=True,host_group="lattice_geometry",
         layout_group="period"
     ),
     "fov_x_px":ParamSpec(
@@ -77,6 +79,7 @@ BASE_LATTICE_PARAMS = {
         decimals_by_unit=_FOV_DECIMALS_BY_UNIT,
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "FOV X (um)",
+        host_exposable=True,host_group="lattice_geometry",
         layout_group="fov",
         links=ParamLink(
             target="fov_y_px",
@@ -91,15 +94,18 @@ BASE_LATTICE_PARAMS = {
         decimals_by_unit=_FOV_DECIMALS_BY_UNIT,
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "FOV Y (um)",
+        host_exposable=True,host_group="lattice_geometry",
         layout_group="fov"
     ),
     "n_foci_x":ParamSpec(
         31,int,min_value=1,step=1,editor=EditorKind.SPIN_BOX,
+        host_exposable=True,host_group="lattice_geometry",
         layout_group="n_foci",
         links=ParamLink(target="n_foci_y",enabled_by="square")
     ),
     "n_foci_y":ParamSpec(
         31,int,min_value=1,step=1,editor=EditorKind.SPIN_BOX,
+        host_exposable=True,host_group="lattice_geometry",
         layout_group="n_foci"
     ),
 }

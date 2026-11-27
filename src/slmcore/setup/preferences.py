@@ -4,6 +4,8 @@ from dataclasses import dataclass,field
 from types import MappingProxyType
 from typing import Any,Mapping
 
+from .host_control import HostControlPreferences
+
 
 @dataclass(frozen=True)
 class FeedbackOrientationPreferences:
@@ -187,6 +189,7 @@ class SLMStartupPreferences:
     focused_editing: Mapping[str,FocusedEditingPreferences] = field(
         default_factory=dict,
     )
+    host_control: HostControlPreferences = field(default_factory=HostControlPreferences)
 
     def __post_init__(self) -> None:
         startup = str(self.startup_config or "").strip() or None
@@ -230,6 +233,9 @@ class SLMStartupPreferences:
         object.__setattr__(
             self,"focused_editing",MappingProxyType(focused),
         )
+        object.__setattr__(
+            self,"host_control",HostControlPreferences.from_value(self.host_control),
+        )
 
     def to_dict(self) -> dict[str,Any]:
         return {
@@ -248,6 +254,7 @@ class SLMStartupPreferences:
                 section:value.to_dict()
                 for section,value in self.focused_editing.items()
             },
+            "host_control":self.host_control.to_dict(),
         }
 
     @classmethod
@@ -283,4 +290,5 @@ class SLMStartupPreferences:
             feedback_orientations=dict(orientations),
             fov_mapping_corrections=dict(fov_defaults),
             focused_editing=dict(focused),
+            host_control=HostControlPreferences.from_value(data.get("host_control")),
         )

@@ -8,6 +8,9 @@ from .io import (
     save_slm_startup_preferences,
 )
 from .model import SLMDefinition,SLMHardwareConfig,SLMSectionsDefinition
+from .host_control import (
+    HostParameterAccess,HostChangeCategory,HostParameterPolicy,HostControlPreferences,
+)
 from .preferences import (
     FeedbackOrientationPreferences,FOVMappingCorrectionPreferences,
     FocusedEditingPreferences,SLMStartupPreferences,
@@ -26,6 +29,8 @@ __all__ = [
     "FOVMappingCorrectionPreferences",
     "FocusedEditingPreferences",
     "SLMStartupPreferences",
+    "HostParameterAccess","HostChangeCategory",
+    "HostParameterPolicy","HostControlPreferences",
     "load_slm_setup_file",
     "save_slm_startup_preferences",
 ]
