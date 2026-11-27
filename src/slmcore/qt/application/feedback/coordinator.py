@@ -40,6 +40,9 @@ class FeedbackCoordinator(QtCore.QObject):
         self._qt_session = qt_session
         self._feedback_service = qt_session.feedback_service
         self._windows: dict[str,CGHSessionWindow] = {}
+        # Qt deletes closed windows later. A destroyed signal from a previous
+        # window must not unregister a newly reopened one for the same section.
+        self._window_tokens: dict[str,object] = {}
 
         flush_section = lambda key:self._qt_session.flush_section(key,propagate=True)
         synchronize_section = self._qt_session.synchronize_section
@@ -159,6 +162,8 @@ class FeedbackCoordinator(QtCore.QObject):
                     parent=parent,
                 )
                 self._windows[section_key] = window
+                token = object()
+                self._window_tokens[section_key] = token
                 window.sigActionRequested.connect(
                     lambda action,options,key=section_key:
                         self._on_action(key,action,options)
@@ -167,8 +172,8 @@ class FeedbackCoordinator(QtCore.QObject):
                     lambda key=section_key:self._define_observation_plane(key)
                 )
                 window.destroyed.connect(
-                    lambda _obj=None,key=section_key:
-                        self._windows.pop(key,None)
+                    lambda _obj=None,key=section_key,token=token:
+                        self._forget_window_if_current(key,token)
                 )
                 self._references.synchronize(section_key,window,lightweight=True)
                 self._synchronize_geometry_warning(section_key,window)
@@ -190,11 +195,22 @@ class FeedbackCoordinator(QtCore.QObject):
         except Exception as error:
             self._error("Measurements & Corrections failed",error)
 
+    def _forget_window_if_current(self,section_key: str,token: object) -> None:
+        """Ignore delayed destruction of a superseded CGH window."""
+        if self._window_tokens.get(section_key) is not token:
+            return
+        self._window_tokens.pop(section_key,None)
+        self._windows.pop(section_key,None)
+
     def close_windows(self) -> None:
-        for window in tuple(self._windows.values()):
+        windows = tuple(self._windows.values())
+        # Retire registrations before asking Qt to destroy the widgets: closing
+        # can emit destroyed immediately or on a later event-loop iteration.
+        self._windows.clear()
+        self._window_tokens.clear()
+        for window in windows:
             window.close()
             window.deleteLater()
-        self._windows.clear()
 
     def refresh_observation_planes(self) -> None:
         for section_key in tuple(self._windows):

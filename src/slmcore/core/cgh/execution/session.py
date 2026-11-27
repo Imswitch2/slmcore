@@ -103,6 +103,9 @@ class CGHSession:
         self._fov_mapping_correction: FOVMappingCorrection | None = None
         self._position_reference_round: CGHRound | None = None
         self._position_active = False
+        # Snapshot position activation may depend on an external FOV mapping
+        # correction, which the application restores after the CGH snapshot.
+        self._pending_config_position_activation = False
         self._prefer_previous_initialization = False
         self._requires_fresh_initialization = False
 
@@ -154,6 +157,9 @@ class CGHSession:
         candidate._fov_mapping_correction = self._fov_mapping_correction
         candidate._position_reference_round = self._position_reference_round
         candidate._position_active = self._position_active
+        candidate._pending_config_position_activation = (
+            self._pending_config_position_activation
+        )
         candidate._prefer_previous_initialization = self._prefer_previous_initialization
         candidate._requires_fresh_initialization = self._requires_fresh_initialization
         return candidate
@@ -1285,6 +1291,7 @@ class CGHSession:
             self._position_correction = None
             self._position_reference_round = None
             self._position_active = False
+            self._pending_config_position_activation = False
             self._prefer_previous_initialization = False
             self._requires_fresh_initialization = False
             return build_candidate()
@@ -1309,6 +1316,7 @@ class CGHSession:
                 )
         previous = self.clone()
         try:
+            self._pending_config_position_activation = False
             if snapshot is None:
                 self._committed_target = None
                 self._rounds = ()
@@ -1364,6 +1372,11 @@ class CGHSession:
                         context,
                     )
                     if self._position_correction_stale_reason(context):
+                        # The saved baseline may require a workspace FOV map.
+                        # Hold activation intent only until that map is rebound.
+                        self._pending_config_position_activation = (
+                            self._position_active
+                        )
                         self._position_active = False
                 self._applied = (
                     None if not self._rounds else AppliedCGH(
@@ -1890,7 +1903,7 @@ class CGHSession:
         return True
 
     def restore_fov_mapping_correction(
-        self,calibration: FOVMappingCorrection | None,
+        self,calibration: FOVMappingCorrection | None,context: SectionContext,
     ) -> None:
         """Rebind persisted FOV context without mutating restored CGH history.
 
@@ -1909,6 +1922,15 @@ class CGHSession:
                 "calibration must be an FOVMappingCorrection or None"
             )
         self._fov_mapping_correction = calibration
+        # During snapshot restoration, position activation was conservatively
+        # disabled before the external FOV map was available. Restore exactly
+        # the saved intent if the final baseline is compatible; never activate
+        # a correction saved as inactive or one whose map is missing/changed.
+        if self._pending_config_position_activation or self._position_active:
+            self._position_active = not bool(
+                self._position_correction_stale_reason(context)
+            )
+        self._pending_config_position_activation = False
         self.invalidate_prepared_compute()
 
     def _position_correction_stale_reason(

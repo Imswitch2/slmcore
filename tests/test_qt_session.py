@@ -293,3 +293,46 @@ def test_feedback_window_reuses_one_cgh_session_inspection_per_refresh():
     finally:
         runtime.get_section_cgh_session_inspection=original
         session.dispose()
+
+
+def test_cgh_window_reopened_after_config_prepare_survives_delayed_destroy(tmp_path):
+    """Late destroyed signals from old windows must not unregister new ones."""
+    app = _app()
+    from qtpy import QtCore
+    from slmcore.workspace import ObservationPlaneDefinition,ObservationPlaneStore
+
+    runtime,collection,session,_uploads = _session()
+    planes = ObservationPlaneStore(tmp_path)
+    planes.add(ObservationPlaneDefinition(name="Sample"))
+    planes.add(ObservationPlaneDefinition(name="Intermediate"))
+    session._application_session.observation_planes.store = planes
+
+    try:
+        session.open_measurements("sec_0")
+        old = session._feedback.window("sec_0")
+        assert old is not None
+        # In-place config loads close modeless CGH sessions, then the user can
+        # reopen one before Qt's old DeferredDelete event is dispatched.
+        session.prepare_runtime_state_change()
+        session.open_measurements("sec_0")
+        current = session._feedback.window("sec_0")
+        assert current is not None and current is not old
+        QtCore.QCoreApplication.sendPostedEvents(
+            None,QtCore.QEvent.DeferredDelete,
+        )
+        app.processEvents()
+        assert session._feedback.window("sec_0") is current
+
+        selector = current.observation_plane_combo
+        index = selector.findData("Intermediate")
+        assert index >= 0
+        selector.setCurrentIndex(index)
+        assert session.feedback_service.active_observation_plane("sec_0") == "Intermediate"
+        assert session._feedback.window("sec_0") is current
+        assert selector.currentData() == "Intermediate"
+        # A subsequent backend refresh still reaches the reopened window.
+        session.feedback_service.select_observation_plane("sec_0","Sample")
+        assert selector.currentData() == "Sample"
+    finally:
+        session.dispose()
+        collection.deleteLater()

@@ -830,7 +830,9 @@ class SLMSectionRuntime:
 
     def restore_fov_mapping_correction(self,calibration) -> None:
         """Restore config-owned FOV context without invalidating saved rounds."""
-        self._cgh_session.restore_fov_mapping_correction(calibration)
+        self._cgh_session.restore_fov_mapping_correction(
+            calibration,self._build_context(self.state),
+        )
 
     def set_position_correction_active(
         self,active: bool,*,reset_intensity: bool=False,

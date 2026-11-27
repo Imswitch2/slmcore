@@ -1407,3 +1407,56 @@ def test_saved_absolute_position_correction_can_be_reloaded_and_readjusted():
         second.displacement_kxy,
         second.corrected_positions_kxy - second.baseline_positions_kxy,
     )
+
+
+def test_config_fov_rebind_restores_saved_position_activation_without_resetting_rounds():
+    """An applied saved correction must survive late workspace FOV restoration."""
+    source,section_key = _runtime()
+    samples = np.array([
+        [-0.2,0.2,-0.2,0.2],
+        [-0.2,-0.2,0.2,0.2],
+    ])
+    field = FOVMappingCorrection.fit(
+        name="daily map",slm_serial="SER123",section_key=section_key,
+        mapping_name="100x",base_mapping_signature="",
+        ideal_positions_kxy=samples,
+        total_displacements_kxy=np.tile([[0.001],[0.002]],(1,4)),
+        degree=1,
+    )
+    source.set_section_fov_mapping_correction(section_key,field)
+    _commit_job(source,section_key)
+    _measurement,localization = _attach_localized_measurement(source,section_key)
+    reference = np.asarray(localization.expected_positions_px).copy()
+    reference[0] += 3.0
+    source.apply_section_position_correction(
+        section_key,reference_positions_px=reference,
+    )
+    _commit_job(source,section_key)
+    saved = source.create_config()
+    assert saved.sections[section_key].cgh_session.position_active
+
+    # Config restore precedes workspace FOV rebinding in SLMSession. Test both
+    # the in-place and replacement-runtime paths, which share this ordering.
+    replacement = SLMRuntime.from_config(saved,registries=DEFAULT_REGISTRIES)
+    in_place,_ = _runtime()
+    in_place.load_config(saved)
+    for restored in (replacement,in_place):
+        before = restored.get_section_feedback_status(section_key)
+        assert before.position_available
+        assert not before.position_active
+        assert before.position_stale
+
+        restored.restore_section_fov_mapping_correction(section_key,field)
+        after = restored.get_section_feedback_status(section_key)
+        assert after.position_active
+        assert not after.position_stale
+        assert len(restored.get_section_cgh_session_inspection(section_key).rounds) == 1
+
+    # If a required mapping is missing, a saved active correction must NOT be
+    # reactivated accidentally, even if a mapping becomes available later.
+    missing = SLMRuntime.from_config(saved,registries=DEFAULT_REGISTRIES)
+    missing.restore_section_fov_mapping_correction(section_key,None)
+    assert not missing.get_section_feedback_status(section_key).position_active
+    assert missing.get_section_feedback_status(section_key).position_stale
+    missing.restore_section_fov_mapping_correction(section_key,field)
+    assert not missing.get_section_feedback_status(section_key).position_active

@@ -884,6 +884,15 @@ def test_session_window_observation_selector_is_explicit_and_emits_selection():
         window.observation_plane_combo.setCurrentIndex(index)
         assert emitted[-1][0] == "observation_plane_set"
         assert emitted[-1][1]["plane"] == "Intermediate"
+        # The feedback callback may synchronize while a selection signal is
+        # still running. Reusing the catalog must not rebuild the model.
+        removals = []
+        window.observation_plane_combo.model().rowsRemoved.connect(
+            lambda *_:removals.append(True)
+        )
+        window.configure_observation_planes(("Main","Intermediate"),"Intermediate")
+        assert not removals
+        assert window.observation_plane_combo.currentData() == "Intermediate"
     finally:
         window.close()
         window.deleteLater()

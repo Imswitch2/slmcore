@@ -2022,19 +2022,29 @@ class CGHSessionWindow(QtWidgets.QDialog):
         combo = getattr(self,"observation_plane_combo",None)
         if combo is None:
             return
-        blocker = QtCore.QSignalBlocker(combo)
-        combo.clear()
         names = tuple(str(name) for name in planes if str(name).strip())
-        if current_plane is None or str(current_plane) not in names:
-            combo.addItem("Select observation…",None)
-        for name in names:
-            combo.addItem(name,name)
-        combo.insertSeparator(combo.count())
-        combo.addItem("Define new observation plane…",_DEFINE_OBSERVATION_PLANE)
-        if current_plane is not None:
-            index = combo.findData(str(current_plane))
-            if index >= 0:
-                combo.setCurrentIndex(index)
+        selected = str(current_plane) if current_plane in names else None
+        # Feedback synchronization can run *inside* currentIndexChanged.
+        # Do not clear the combo model mid-selection when choices are unchanged.
+        has_placeholder = getattr(self,"_observation_has_placeholder",False)
+        rebuild = (
+            getattr(self,"_observation_plane_names",None) != names
+            or (selected is None and not has_placeholder)
+        )
+        blocker = QtCore.QSignalBlocker(combo)
+        if rebuild:
+            combo.clear()
+            if selected is None:
+                combo.addItem("Select observation…",None)
+            for name in names:
+                combo.addItem(name,name)
+            combo.insertSeparator(combo.count())
+            combo.addItem("Define new observation plane…",_DEFINE_OBSERVATION_PLANE)
+            self._observation_plane_names = names
+            self._observation_has_placeholder = selected is None
+        index = 0 if selected is None else combo.findData(selected)
+        if index >= 0 and combo.currentIndex() != index:
+            combo.setCurrentIndex(index)
         del blocker
 
     def _on_observation_plane_changed(self,_index: int) -> None:
