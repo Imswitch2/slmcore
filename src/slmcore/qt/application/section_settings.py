@@ -71,6 +71,10 @@ class SectionSettingsManager(QtCore.QObject):
             section_layout_customizable=self.controller.section_layout_available,
             display_mode=self.section_host.display_mode,
             interaction_settings=self.controller.interaction_settings,
+            confirm_unsaved_config_changes=(
+                self.controller.startup_preferences.confirm_unsaved_config_changes()
+                if self.controller.startup_preferences is not None else True
+            ),
             focused_editing=self._focused_editing_preferences(),
             host_catalog=(
                 build_host_parameter_catalog(self.controller.runtime.registries)
@@ -91,6 +95,11 @@ class SectionSettingsManager(QtCore.QObject):
         if changes.interaction_settings is not None:
             self.controller.set_interaction_settings(changes.interaction_settings)
             self.controller.sigInteractionSettingsChanged.emit(changes.interaction_settings)
+
+        if changes.confirm_unsaved_config_changes is not None and self.controller.startup_preferences is not None:
+            self.controller.startup_preferences.set_confirm_unsaved_config_changes(
+                changes.confirm_unsaved_config_changes
+            )
 
         if changes.display_mode is not None:
             self._apply_display_mode(changes.display_mode)

@@ -34,6 +34,7 @@ class SLMSectionsSettingsChanges:
     layout: SectionSplitLayout | None = None
     display_mode: SectionsDisplayMode | None = None
     interaction_settings: RuntimeViewInteractionSettings | None = None
+    confirm_unsaved_config_changes: bool | None = None
 
     def __bool__(self) -> bool:
         return bool(
@@ -44,6 +45,7 @@ class SLMSectionsSettingsChanges:
             or self.layout
             or self.display_mode is not None
             or self.interaction_settings is not None
+            or self.confirm_unsaved_config_changes is not None
         )
 
 
@@ -58,6 +60,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         section_layout_customizable: bool=False,
         display_mode: SectionsDisplayMode | None=None,
         interaction_settings: RuntimeViewInteractionSettings | None=None,
+        confirm_unsaved_config_changes: bool=True,
         focused_editing: Mapping[str,FocusedEditingPreferences] | None=None,
         host_catalog=None,
         host_control: HostControlPreferences | None=None,
@@ -103,6 +106,8 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             else SectionsDisplayMode.normalize(display_mode)
         )
         self._interaction_settings_initial = interaction_settings
+        self._confirm_unsaved_initial = bool(confirm_unsaved_config_changes)
+        self._confirm_unsaved_checkbox = None
         self._interaction_spinboxes: dict[str, QtWidgets.QSpinBox] = {}
         self._display_mode_combo = None
         self._layout_axis_combo = None
@@ -134,6 +139,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         else:
             note = QtWidgets.QLabel("No widget interaction settings are available.")
             widget_layout.addWidget(note)
+        widget_layout.addWidget(self._create_config_safety_group())
         widget_layout.addStretch(1)
         self.settings_tabs.addTab(widget_page,"Widget Settings")
 
@@ -294,6 +300,28 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             self._interaction_spinboxes[name] = spin
             layout.addRow(label,spin)
         return box
+
+    def _create_config_safety_group(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Configuration safety")
+        layout = QtWidgets.QVBoxLayout(box)
+        layout.setContentsMargins(10,8,10,8)
+        self._confirm_unsaved_checkbox = QtWidgets.QCheckBox(
+            "Confirm before discarding unsaved configuration changes"
+        )
+        self._confirm_unsaved_checkbox.setChecked(self._confirm_unsaved_initial)
+        self._confirm_unsaved_checkbox.setToolTip(
+            "Ask before loading/replacing this SLM's configuration or entering "
+            "Fast Config when ordinary or alignment edits have not been saved. "
+            "Temporary host overrides alone are not considered unsaved edits."
+        )
+        layout.addWidget(self._confirm_unsaved_checkbox)
+        return box
+
+    def changed_confirm_unsaved_config_changes(self) -> bool | None:
+        if self._confirm_unsaved_checkbox is None:
+            return None
+        value = self._confirm_unsaved_checkbox.isChecked()
+        return None if value == self._confirm_unsaved_initial else value
 
     def changed_interaction_settings(
         self,
@@ -717,6 +745,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             or self.changed_layout()
             or self.changed_display_mode()
             or self.changed_interaction_settings()
+            or self.changed_confirm_unsaved_config_changes() is not None
         )
 
     def changes(self) -> SLMSectionsSettingsChanges:
@@ -731,6 +760,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             layout=self.changed_layout(),
             display_mode=self.changed_display_mode(),
             interaction_settings=self.changed_interaction_settings(),
+            confirm_unsaved_config_changes=self.changed_confirm_unsaved_config_changes(),
         )
 
     def accept(self) -> None:
@@ -752,6 +782,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         section_layout_customizable: bool=False,
         display_mode: SectionsDisplayMode | None=None,
         interaction_settings: RuntimeViewInteractionSettings | None=None,
+        confirm_unsaved_config_changes: bool=True,
         focused_editing: Mapping[str,FocusedEditingPreferences] | None=None,
         host_catalog=None,
         host_control: HostControlPreferences | None=None,
@@ -767,6 +798,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             section_layout_customizable=section_layout_customizable,
             display_mode=display_mode,
             interaction_settings=interaction_settings,
+            confirm_unsaved_config_changes=confirm_unsaved_config_changes,
             focused_editing=focused_editing,
             host_catalog=host_catalog,
             host_control=host_control,

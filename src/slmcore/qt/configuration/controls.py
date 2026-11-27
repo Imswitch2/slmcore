@@ -47,6 +47,12 @@ class ConfigControls(QtWidgets.QWidget):
         self.combo.view().viewport().setMouseTracking(True)
         self.combo.wheelEvent = lambda event:None
         row.addWidget(self.combo)
+        # A display-only marker: never alter combo itemText()/stored paths,
+        # which the config name/filename lookup already relies on.
+        self.dirty_marker = QtWidgets.QLabel("*")
+        self.dirty_marker.setToolTip("Unsaved configuration changes")
+        self.dirty_marker.setVisible(False)
+        row.addWidget(self.dirty_marker)
 
         self.info_button = QtWidgets.QToolButton()
         self.info_button.setIcon(
@@ -168,6 +174,10 @@ class ConfigControls(QtWidgets.QWidget):
     def clear_selected_path_override(self) -> None:
         self._selection_override = None
         self._sync_current_index()
+
+    def set_dirty(self,dirty: bool) -> None:
+        self.dirty_marker.setVisible(bool(dirty))
+        self.combo.setProperty("config_dirty",bool(dirty))
 
     def set_editing_actions_enabled(self,enabled: bool) -> None:
         self._editing_actions_enabled = bool(enabled)

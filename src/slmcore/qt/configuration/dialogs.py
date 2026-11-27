@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from typing import Mapping,Sequence
 
 from qtpy import QtCore,QtGui,QtWidgets
@@ -19,10 +20,97 @@ def confirm_destructive_change(parent,title: str,message: str) -> bool:
     return result == QtWidgets.QMessageBox.Yes
 
 
-def request_save_as(parent,existing_stems):
+@dataclass(frozen=True)
+class ConfigSaveDecision:
+    name: str
+    info: str
+    restore_paths: tuple[tuple[str,tuple[str,...]],...] = ()
+    restore_overrides: tuple[tuple[str,tuple[str,...]],...] = ()
+
+
+def _add_change_review(layout, report, parent):
+    """One readable review, no internal CGH matrices or restoration controls."""
+    selections = []
+    if report is None:
+        return selections
+    title = QtWidgets.QLabel("Configuration changes")
+    font = QtGui.QFont(title.font()); font.setBold(True); title.setFont(font)
+    layout.addWidget(title)
+    tree = QtWidgets.QTreeWidget(parent)
+    tree.setHeaderLabels(("Area", "Change", "Saved", "Current"))
+    tree.setRootIsDecorated(True)
+    tree.setAlternatingRowColors(True)
+    sections = {}
+    groups = {}
+    for change in report.changes:
+        section = sections.get(change.section)
+        if section is None:
+            section = QtWidgets.QTreeWidgetItem(tree,(change.section,))
+            sections[change.section] = section
+        heading = "Temporary overrides" if change.temporary else change.group
+        key = (change.section,heading)
+        parent_item = groups.get(key)
+        if parent_item is None:
+            parent_item = QtWidgets.QTreeWidgetItem(section,(heading,))
+            groups[key] = parent_item
+        is_feedback = change.group == "CGH feedback"
+        row = QtWidgets.QTreeWidgetItem(parent_item,(
+            "Protected" if change.category == "protected" else "",
+            change.label,
+            "" if is_feedback else change.previous,
+            "" if is_feedback else change.current,
+        ))
+        if change.category == "protected":
+            row.setToolTip(1,"Protected setting: review before saving")
+        if change.host_source:
+            row.setToolTip(1,f"Temporary override from {change.host_source}")
+    if report.compiled_frame_changed and not report.changes:
+        QtWidgets.QTreeWidgetItem(tree,("Compiled SLM frame", "Frame changed"))
+    if not report.changes and not report.compiled_frame_changed:
+        QtWidgets.QTreeWidgetItem(tree,("No changes",))
+    tree.expandAll()
+    tree.header().setStretchLastSection(True)
+    tree.setMinimumHeight(175)
+    layout.addWidget(tree,1)
+
+    choices = [change for change in report.changes
+               if change.path is not None and change.category == "protected"
+               and (change.can_restore or change.temporary)]
+    if choices:
+        group_box = QtWidgets.QGroupBox("Protected parameters",parent)
+        options = QtWidgets.QVBoxLayout(group_box)
+        for change in choices:
+            label = (
+                f"{change.section}: restore {change.label} to {change.previous}"
+                + (f" (temporary override: {change.host_source})" if change.temporary else "")
+            )
+            checkbox = QtWidgets.QCheckBox(label)
+            checkbox.setChecked(bool(change.temporary))
+            checkbox.setToolTip(
+                "Restores this parameter in the live SLM state before saving. "
+                "It does not restore CGH feedback or other alignment changes."
+            )
+            options.addWidget(checkbox)
+            selections.append((checkbox,change))
+        layout.addWidget(group_box)
+    return selections
+
+
+def _selected_restores(selections):
+    manual = []
+    host = []
+    for checkbox,change in selections:
+        if checkbox.isChecked():
+            target = (change.section,change.path)
+            (host if change.temporary else manual).append(target)
+    return tuple(manual),tuple(host)
+
+
+def request_save_as(parent,existing_stems,report=None):
     while True:
         dialog = QtWidgets.QDialog(parent)
-        dialog.setWindowTitle("Save as...")
+        dialog.setWindowTitle("Save SLM config as...")
+        dialog.resize(680,480 if report is not None else 180)
         layout = QtWidgets.QVBoxLayout(dialog)
         form = QtWidgets.QFormLayout()
         name = QtWidgets.QLineEdit()
@@ -30,6 +118,7 @@ def request_save_as(parent,existing_stems):
         form.addRow("Config name:",name)
         form.addRow("Config info:",info)
         layout.addLayout(form)
+        selections = _add_change_review(layout,report,dialog)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
         )
@@ -48,7 +137,8 @@ def request_save_as(parent,existing_stems):
                 "A configuration named '%s' already exists." % value,
             )
             continue
-        return value,str(info.text() or "")
+        manual,host = _selected_restores(selections)
+        return ConfigSaveDecision(value,str(info.text() or ""),manual,host)
 
 
 def request_name(parent,title: str,label: str,default: str="") -> str | None:
@@ -67,20 +157,14 @@ def confirm_delete(parent,name: str) -> bool:
 
 
 def request_update_info(
-    parent,config_name: str,changes: str,current_info: str="",
-) -> str | None:
+    parent,config_name: str,changes,current_info: str="",
+) -> ConfigSaveDecision | None:
     dialog = QtWidgets.QDialog(parent)
     dialog.setWindowTitle("Update SLM config")
-    dialog.resize(560,380)
+    dialog.resize(680,480)
     layout = QtWidgets.QVBoxLayout(dialog)
     layout.addWidget(QtWidgets.QLabel("This will overwrite '%s'." % config_name))
-    title = QtWidgets.QLabel("Changed values")
-    font = QtGui.QFont(title.font()); font.setBold(True); title.setFont(font)
-    layout.addWidget(title)
-    changes_edit = QtWidgets.QPlainTextEdit()
-    changes_edit.setReadOnly(True)
-    changes_edit.setPlainText(str(changes))
-    layout.addWidget(changes_edit,1)
+    selections = _add_change_review(layout,changes,dialog)
     form = QtWidgets.QFormLayout()
     info = QtWidgets.QLineEdit(str(current_info or ""))
     form.addRow("Config info:",info)
@@ -93,7 +177,8 @@ def request_update_info(
     layout.addWidget(buttons)
     if exec_dialog(dialog) != QtWidgets.QDialog.Accepted:
         return None
-    return str(info.text() or "")
+    manual,host = _selected_restores(selections)
+    return ConfigSaveDecision(config_name,str(info.text() or ""),manual,host)
 
 
 def show_config_inspection(parent,title: str,details: Sequence[Mapping],selected_path=None) -> None:

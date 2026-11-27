@@ -301,6 +301,14 @@ class SLMConfigurationService:
             self.store.destination(name),config,info,overwrite=overwrite,
         )
 
+    def review_config(self, saved_path: str, current: SLMConfig, *, overrides=(), preferences=None):
+        """Structured comparison against the actual stored configuration."""
+        from .configuration_review import build_configuration_change_report
+        saved, _warnings = self.store.load(saved_path)
+        return build_configuration_change_report(
+            saved, current, overrides=overrides, preferences=preferences,
+        )
+
     def compare_runtime(self,runtime: SLMRuntime,path: str):
         return self.compare_config(runtime.create_config(),path)
 

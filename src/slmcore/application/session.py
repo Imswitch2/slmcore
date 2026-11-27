@@ -452,6 +452,8 @@ class SLMSession:
     ):
         self._require_active()
         self._require_editor_mode()
+        if self.is_cgh_busy:
+            raise RuntimeError("Cannot save a configuration while CGH computation is active")
         config = self._create_application_config()
         metadata = self._require_configuration().save_config(
             config,name,info,overwrite=overwrite,
@@ -459,6 +461,68 @@ class SLMSession:
         self._current_config_metadata = metadata
         self.host_parameters.saved(config)
         return metadata
+
+    def configuration_change_report(self,path: str | None=None):
+        """Review the effective live configuration, not an exported projection."""
+        self._require_active()
+        target = path or self.current_config_path
+        if not target:
+            raise RuntimeError("No saved configuration selected for comparison")
+        overrides = (
+            item for section in self.runtime.section_keys
+            for item in self.host_parameters.local_overrides(section)
+        )
+        preferences = (
+            None if self.startup_preferences is None
+            else self.startup_preferences.host_control()
+        )
+        return self._require_configuration().review_config(
+            target, self._create_application_config(),
+            overrides=overrides, preferences=preferences,
+        )
+
+    def restore_manual_protected(self, section_key: str, path):
+        """Explicit *user* action, only for supported non-CGH protected fields."""
+        self._require_active()
+        self._require_editor_mode()
+        path = tuple(path)
+        if not path or path[0] == "cgh":
+            raise ValueError("CGH restoration is not supported by save review")
+        resolver = self.host_parameters._resolver(section_key)
+        entry = resolver.catalog.get(path)
+        if entry is None or resolver.effective(section_key,path).category.value != "protected":
+            raise PermissionError("Only configured protected ordinary parameters can be restored")
+        baseline = self.host_parameters._baseline.get(section_key)
+        if baseline is None:
+            raise RuntimeError("No saved configuration baseline")
+        return self.apply_section_patch(section_key,{path:baseline.get_parameter(path)})
+
+    def prepare_alignment_save(self, *, restore_protected: bool=True):
+        """Restore temporary protected values and detect unexpected edits.
+
+        A host may then call normal save_config, using the same live state and
+        persisted compiled frame. Unexpected protected edits remain conflicts.
+        """
+        self._require_active()
+        self._require_editor_mode()
+        if self.is_cgh_busy:
+            raise RuntimeError("Cannot save alignment while CGH computation is active")
+        if self.auto_upload_frame and self.last_upload_error is not None:
+            raise RuntimeError("SLM frame upload failed; alignment is not ready to save") from self.last_upload_error
+        for section in self.runtime.section_keys:
+            status = self.runtime.get_section_cgh_status(section)
+            if status.enabled and status.active and getattr(status.result_state,"value",None) != "current":
+                raise RuntimeError(f"CGH for {section} is not current; compute before saving alignment")
+        if restore_protected:
+            for section in self.runtime.section_keys:
+                self.host_parameters.restore_protected(section)
+        report = self.configuration_change_report()
+        if report.unexpected_protected:
+            raise RuntimeError(
+                "Protected changes require explicit user review: "
+                + ", ".join(f"{change.section}: {change.label}" for change in report.unexpected_protected)
+            )
+        return report
 
     def compare_config(self,path: str):
         self._require_active()

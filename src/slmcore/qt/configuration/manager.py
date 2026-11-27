@@ -35,6 +35,10 @@ class QtConfigurationManager(QtCore.QObject):
         self.controls = controls
         self.startup_preferences = startup_preferences
         self._disposed = False
+        self._dirty_timer = QtCore.QTimer(self)
+        self._dirty_timer.setSingleShot(True)
+        self._dirty_timer.setInterval(160)
+        self._dirty_timer.timeout.connect(self.refresh_dirty)
         self._connect_controls()
         self.refresh()
         self.synchronize_current_config()
@@ -90,6 +94,67 @@ class QtConfigurationManager(QtCore.QObject):
         self.controls.set_current_config(
             None if metadata is None else _metadata_dict(metadata)
         )
+        self.schedule_dirty_refresh()
+
+    def schedule_dirty_refresh(self,*_args) -> None:
+        if not self._disposed and self.controls is not None:
+            self._dirty_timer.start()
+
+    def change_report(self,path: str | None=None):
+        return self.controller.configuration_change_report(path)
+
+    def refresh_dirty(self) -> None:
+        if self.controls is None or self._disposed:
+            return
+        if not self.current_config_path or not self.controller.editor_writes_allowed:
+            self.controls.set_dirty(False)
+            return
+        try:
+            self.controls.set_dirty(self.change_report().dirty)
+        except Exception:
+            # Do not signal 'clean' on a failed comparison.
+            self.controls.set_dirty(True)
+
+    def confirm_abandon_unsaved(self,*,action: str) -> bool:
+        preferences = self.startup_preferences
+        if preferences is not None and not preferences.confirm_unsaved_config_changes():
+            return True
+        if not self.current_config_path or not self.controller.editor_writes_allowed:
+            return True
+        self.controller.flush_all(propagate=True)
+        report = self.change_report()
+        if not report.dirty:
+            return True
+        result = QtWidgets.QMessageBox.question(
+            self.controls,
+            "Unsaved SLM configuration changes",
+            f"The current configuration has unsaved changes. {action} will discard them. Continue?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Cancel,
+        )
+        return result == QtWidgets.QMessageBox.Yes
+
+    def _apply_review_restores(self,decision) -> None:
+        # Never restore on mere dialog open/cancel. These are user-confirmed
+        # live edits, synchronized through the same Qt patch path.
+        for section,path in decision.restore_overrides:
+            self.controller.host_parameters.restore(section,(path,))
+        for section,path in decision.restore_paths:
+            self.controller.flush_all(propagate=True)
+            self.controller.restore_manual_protected(section,path)
+
+    def save_alignment(self,name: str,info: str="",*,overwrite: bool=False):
+        """Non-interactive workflow: restore host overrides, reject surprises."""
+        self._require_editor_mode()
+        self.controller.flush_all(propagate=True)
+        for section in self.controller.runtime.section_keys:
+            self.controller.host_parameters.restore_protected(section)
+        # This validates CGH freshness, upload status and protected edits without
+        # performing another restoration outside the Qt owner-thread facade.
+        self.controller._application_session.prepare_alignment_save(
+            restore_protected=False,
+        )
+        return self.save(name,info,overwrite=overwrite)
 
     def resolve_calibration_policy(
         self,
@@ -192,6 +257,9 @@ class QtConfigurationManager(QtCore.QObject):
         if self.controller.automatic_operation_active:
             return False
         try:
+            if not self.confirm_abandon_unsaved(action="Loading another configuration"):
+                self._restore_current_selection()
+                return False
             prepared = self.controller.prepare_config_load(path)
             policy = self.resolve_calibration_policy(
                 prepared,calibration_mismatch_policy,
@@ -247,6 +315,8 @@ class QtConfigurationManager(QtCore.QObject):
         if not self.controller.configuration_available:
             raise RuntimeError("Configuration storage is not configured")
         self.controller.flush_all(propagate=True)
+        if self.controller.is_cgh_busy:
+            raise RuntimeError("Wait for CGH computation to finish before saving")
         metadata = self.controller.save_application_config(
             name,info,overwrite=overwrite,
         )
@@ -258,12 +328,14 @@ class QtConfigurationManager(QtCore.QObject):
     def _save_as_requested(self) -> None:
         if not self.controller.editor_writes_allowed or self.controls is None:
             return
-        result = request_save_as(self.controls,self.controls.existing_stems())
-        if result is None:
-            return
-        name,info = result
         try:
-            self.save(name,info,overwrite=False)
+            self.controller.flush_all(propagate=True)
+            report = self.change_report() if self.current_config_path else None
+            result = request_save_as(self.controls,self.controls.existing_stems(),report)
+            if result is None:
+                return
+            self._apply_review_restores(result)
+            self.save(result.name,result.info,overwrite=False)
         except Exception as error:
             self.controller._emit_exception("Error Saving Configuration",error)
 
@@ -275,14 +347,15 @@ class QtConfigurationManager(QtCore.QObject):
             if self.controls is None:
                 return
             self.controller.flush_all(propagate=True)
-            changes = self.controller.compare_config(path)
+            changes = self.change_report(path)
             metadata = self.controller.read_config_metadata(path)
             info = request_update_info(
                 self.controls,metadata.name,changes,metadata.info,
             )
             if info is None:
                 return
-            self.save(metadata.name,info,overwrite=True)
+            self._apply_review_restores(info)
+            self.save(metadata.name,info.info,overwrite=True)
         except Exception as error:
             self.controller._emit_exception("Error Updating Configuration",error)
 
@@ -404,6 +477,7 @@ class QtConfigurationManager(QtCore.QObject):
         if self._disposed:
             return
         self._disconnect_controls()
+        self._dirty_timer.stop()
         self._disposed = True
 
 

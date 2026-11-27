@@ -157,6 +157,9 @@ class SLMQtSession(QtCore.QObject):
             startup_preferences=self.startup_preferences,
             parent=self,
         )
+        self.sigSectionSynchronized.connect(self._configuration.schedule_dirty_refresh)
+        self.sigHostParametersChanged.connect(self._configuration.schedule_dirty_refresh)
+        self.sigFrameChanged.connect(self._configuration.schedule_dirty_refresh)
         self._connect_panel()
         self._configure_device_control()
         self.synchronize_all_sections()
@@ -322,6 +325,8 @@ class SLMQtSession(QtCore.QObject):
         correction_policy = CorrectionMismatchPolicy.REJECT
         try:
             if requested is SLMControlMode.FAST_CONFIG:
+                if not self._configuration.confirm_abandon_unsaved(action="Entering Fast Config mode"):
+                    return False
                 path = self.current_config_path
                 if path:
                     # Validate the exact compiled output before switching modes.
@@ -1005,6 +1010,8 @@ class SLMQtSession(QtCore.QObject):
             self._feedback.synchronize_feedback_state(section_key)
         if hasattr(self,"_calibration"):
             self._calibration.synchronize_section(section_key)
+        if hasattr(self,"_configuration"):
+            self._configuration.schedule_dirty_refresh()
 
     def _on_feedback_state_changed(self,section_key: str) -> None:
         self.synchronize_feedback_state(section_key)
@@ -1213,6 +1220,19 @@ class SLMQtSession(QtCore.QObject):
         self,name: str,info: str="",*,overwrite: bool=False,
     ):
         return self._application_session.save_config(name,info,overwrite=overwrite)
+
+    def configuration_change_report(self,path: str | None=None):
+        return self._application_session.configuration_change_report(path)
+
+    def restore_manual_protected(self,section_key: str,path):
+        self.host_parameters._prepare_write(section_key)
+        update = self._application_session.restore_manual_protected(section_key,path)
+        self.host_parameters._commit_view(section_key,update)
+        return update
+
+    def save_alignment_config(self,name: str,info: str="",*,overwrite: bool=False):
+        """Save aligned live frame after protected host restoration, no popup."""
+        return self._configuration.save_alignment(name,info,overwrite=overwrite)
 
     def compare_config(self,path: str):
         return self._application_session.compare_config(path)

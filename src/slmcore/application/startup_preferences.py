@@ -73,6 +73,12 @@ class StartupPreferencesState:
             focused.pop(section,None)
         self._commit(replace(self._value,focused_editing=focused))
 
+    def confirm_unsaved_config_changes(self) -> bool:
+        return self._value.confirm_unsaved_config_changes
+
+    def set_confirm_unsaved_config_changes(self, value: bool) -> None:
+        self._commit(replace(self._value,confirm_unsaved_config_changes=bool(value)))
+
     def host_control(self):
         """Current per-SLM and per-section host permission preferences."""
         return self._value.host_control
