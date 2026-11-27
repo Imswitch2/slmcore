@@ -20,6 +20,14 @@ def test_host_services_device_upload_is_an_optional_capability():
     SLMHostServices().upload(frame)
 
 
+def test_host_services_optional_display_name_is_normalized_and_not_required():
+    assert SLMHostServices().host_name is None
+    assert SLMHostServices(host_name="  ImSwitch  ").host_name == "ImSwitch"
+    assert SLMHostServices(host_name="  ").host_name is None
+    with pytest.raises(TypeError,match="host_name"):
+        SLMHostServices(host_name=123)
+
+
 def test_host_services_rejects_invalid_device_capability():
     with pytest.raises(TypeError,match="device"):
         SLMHostServices(device=object())

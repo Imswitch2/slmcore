@@ -121,7 +121,7 @@ def test_slm_sections_settings_dialog_reports_display_mode_change():
         dialog.deleteLater()
 
 
-def test_slm_sections_settings_dialog_opens_requested_section_and_uses_outer_scroll():
+def test_slm_sections_settings_dialog_opens_requested_section_with_fixed_navigation():
     _app()
     from qtpy import QtWidgets
     from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
@@ -134,7 +134,12 @@ def test_slm_sections_settings_dialog_opens_requested_section_and_uses_outer_scr
     try:
         assert dialog.section_tabs.currentIndex() == 1
         assert dialog.height() >= 620
-        assert dialog._content_scroll.widgetResizable()
+        assert [dialog.settings_tabs.tabText(i) for i in range(3)] == [
+            "Widget Settings", "SLM Settings", "Section Settings",
+        ]
+        assert dialog.settings_tabs.currentIndex() == 2
+        assert dialog._slm_scroll.widgetResizable()
+        assert dialog.section_tabs.parent() is not dialog._slm_scroll
 
         page = dialog.section_tabs.widget(1)
         assert page.isAncestorOf(dialog._editors["sec_1"])
@@ -252,7 +257,44 @@ def test_sections_view_host_uses_native_focused_view_text_toggle():
         collection.deleteLater()
 
 
-def test_host_control_settings_inherit_and_group_policy_editor():
+def test_host_control_uses_optional_host_name_to_explain_permissions():
+    _app()
+    from qtpy import QtWidgets
+    from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
+    from slmcore.application.host_parameters import build_host_parameter_catalog
+
+    dialog = SLMSectionsSettingsDialog(
+        section_snapshots=_runtime().get_section_snapshots(),
+        host_catalog=build_host_parameter_catalog(DEFAULT_REGISTRIES),
+        host_name="ImSwitch",
+    )
+    try:
+        slm_editor = dialog._host_default_editor
+        section_editor = dialog._host_section_editors["sec_0"]
+        assert "ImSwitch can read or change" in slm_editor.description_label.text()
+        assert "ImSwitch can read or change" in section_editor.description_label.text()
+        assert slm_editor.tree.headerItem().text(1) == "ImSwitch access"
+        assert any(
+            box.title() == "ImSwitch Control — SLM-wide settings"
+            for box in dialog.findChildren(QtWidgets.QGroupBox)
+        )
+        section_tab = dialog.section_tabs.widget(0).findChild(QtWidgets.QTabWidget)
+        assert section_tab.tabText(2) == "ImSwitch Control"
+    finally:
+        dialog.deleteLater()
+
+    generic = SLMSectionsSettingsDialog(
+        section_snapshots=_runtime().get_section_snapshots(),
+        host_catalog=build_host_parameter_catalog(DEFAULT_REGISTRIES),
+    )
+    try:
+        assert generic._host_default_editor.tree.headerItem().text(1) == "Host access"
+        assert "an external application" in generic._host_default_editor.description_label.text()
+    finally:
+        generic.deleteLater()
+
+
+def test_host_control_settings_use_slm_settings_and_customize_per_section():
     _app()
     from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
     from slmcore.application.host_parameters import build_host_parameter_catalog
@@ -270,20 +312,89 @@ def test_host_control_settings_inherit_and_group_policy_editor():
         host_catalog=catalog,host_control=prefs,initial_section_key="sec_1",
     )
     try:
-        editor = dialog._host_section_editors["sec_1"]
+        assert dialog.settings_tabs.currentIndex() == 2
         assert dialog.section_tabs.currentIndex() == 1
+        assert dialog._host_default_editor is not None
+        assert dialog.settings_tabs.widget(1).isAncestorOf(dialog._host_default_editor)
+        assert len(dialog.findChildren(type(dialog._host_default_editor))) == 3
+
+        editor = dialog._host_section_editors["sec_1"]
         assert len(editor._rows) == 3  # one focal, two linked lattice groups
         assert group.policy_key in editor._rows
         access, category = editor._rows[focal.policy_key]
-        assert access.currentData() == "inherit"
-        assert not category.isEnabled()
-        assert "protected" in category.toolTip()
-        access.setCurrentIndex(access.findData("write"))
+        scope_button = editor._scope_buttons[focal.policy_key]
+        assert access.currentData() == "read"  # effective SLM setting shown
+        assert category.currentData() == "protected"
+        assert not access.isEnabled() and not category.isEnabled()
+        assert scope_button.text() == "Customize"
+
+        # Changing the SLM-wide policy updates both sections immediately.
+        defaults_access, defaults_category = dialog._host_default_editor._rows[focal.policy_key]
+        defaults_access.setCurrentIndex(defaults_access.findData("write"))
+        assert access.currentData() == "write"
+        assert dialog._host_section_editors["sec_0"]._rows[focal.policy_key][0].currentData() == "write"
+
+        # Section-specific customization is explicit and independent.
+        scope_button.click()
+        assert scope_button.text() == "Use SLM settings"
+        assert access.isEnabled() and category.isEnabled()
+        access.setCurrentIndex(access.findData("read"))
         category.setCurrentIndex(category.findData("alignment"))
+        defaults_category.setCurrentIndex(defaults_category.findData("normal"))
+        assert access.currentData() == "read"
+        assert category.currentData() == "alignment"
         changes = dialog.changes()
-        assert changes.host_control.policy("sec_1",focal.policy_key).access.value == "write"
-        assert changes.host_control.policy("sec_0",focal.policy_key).access.value == "read"
+        assert changes.host_control.policy("sec_1",focal.policy_key) == HostParameterPolicy("read","alignment")
+        assert changes.host_control.policy("sec_0",focal.policy_key) == HostParameterPolicy("write","normal")
+
+        # A linked lattice policy is still one row, without unsafe writes.
         group_access, _ = editor._rows[group.policy_key]
         assert not group_access.model().item(group_access.findData("write")).isEnabled()
+
+        # Revert customization without touching other section policies.
+        scope_button.click()
+        assert not access.isEnabled()
+        assert scope_button.text() == "Customize"
+        assert access.currentData() == "write"
+        assert category.currentData() == "normal"
+        changes = dialog.changes()
+        assert changes.host_control.sections.get("sec_1",{}).get(focal.policy_key) is None
+    finally:
+        dialog.deleteLater()
+
+
+def test_host_control_existing_section_customization_and_unknown_policy_survive_round_trip():
+    _app()
+    from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
+    from slmcore.application.host_parameters import build_host_parameter_catalog
+    from slmcore.setup import HostControlPreferences, HostParameterPolicy
+
+    runtime = _runtime()
+    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
+    focal = catalog.get(("patterns","lens_phase","params","focal_mm"))
+    prefs = HostControlPreferences(
+        defaults={focal.policy_key:HostParameterPolicy("read","protected"),
+                  "plugin:unknown":HostParameterPolicy("none","normal")},
+        sections={"sec_1":{focal.policy_key:HostParameterPolicy("write","alignment"),
+                           "plugin:unknown":HostParameterPolicy("read","normal")}},
+    )
+    dialog = SLMSectionsSettingsDialog(
+        section_snapshots=runtime.get_section_snapshots(),
+        host_catalog=catalog,host_control=prefs,
+    )
+    try:
+        editor = dialog._host_section_editors["sec_1"]
+        access, category = editor._rows[focal.policy_key]
+        assert access.isEnabled() and category.isEnabled()
+        assert access.currentData() == "write"
+        assert category.currentData() == "alignment"
+        assert editor._scope_buttons[focal.policy_key].text() == "Use SLM settings"
+        assert dialog.changed_host_control() is None
+        # Explicitly returning to SLM-wide settings removes only known override.
+        editor._scope_buttons[focal.policy_key].click()
+        updated = dialog.changed_host_control()
+        assert updated.sections["sec_1"]["plugin:unknown"] == HostParameterPolicy("read","normal")
+        assert focal.policy_key not in updated.sections["sec_1"]
+        assert updated.defaults["plugin:unknown"] == HostParameterPolicy("none","normal")
     finally:
         dialog.deleteLater()

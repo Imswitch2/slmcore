@@ -61,6 +61,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         focused_editing: Mapping[str,FocusedEditingPreferences] | None=None,
         host_catalog=None,
         host_control: HostControlPreferences | None=None,
+        host_name: str | None=None,
         initial_section_key: str | None=None,
         title: str="SLM settings",
         parent: QtWidgets.QWidget | None=None,
@@ -85,6 +86,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             for key in snapshots
         }
         self._host_catalog = host_catalog
+        self._host_name = (host_name or "").strip() or None
         self._host_initial = (
             None if host_catalog is None else HostControlPreferences.from_value(host_control)
         )
@@ -92,6 +94,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             {} if self._host_initial is None else dict(self._host_initial.defaults)
         )
         self._host_section_editors: dict[str,HostControlPolicyEditor] = {}
+        self._host_default_editor: HostControlPolicyEditor | None = None
         self._presentation_controls: dict[str, QtWidgets.QCheckBox] = {}
         self._layout_customizable = bool(section_layout_customizable)
         self._display_mode_initial = (
@@ -118,35 +121,65 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         layout.setContentsMargins(10,10,10,10)
         layout.setSpacing(8)
 
-        self._content_scroll = QtWidgets.QScrollArea(self)
-        self._content_scroll.setWidgetResizable(True)
-        self._content_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self._content_scroll.setHorizontalScrollBarPolicy(
-            QtCore.Qt.ScrollBarAsNeeded,
-        )
-        self._content_scroll.setVerticalScrollBarPolicy(
-            QtCore.Qt.ScrollBarAsNeeded,
-        )
+        # Keep the three settings levels visible while each page handles its
+        # own content. Section navigation is not buried in the SLM-level scroll.
+        self.settings_tabs = QtWidgets.QTabWidget(self)
+        layout.addWidget(self.settings_tabs,1)
 
-        content = QtWidgets.QWidget(self._content_scroll)
-        content_layout = QtWidgets.QVBoxLayout(content)
-        content_layout.setContentsMargins(0,0,0,0)
-        content_layout.setSpacing(10)
-        content_layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
-
+        widget_page = QtWidgets.QWidget(self.settings_tabs)
+        widget_layout = QtWidgets.QVBoxLayout(widget_page)
+        widget_layout.setContentsMargins(8,8,8,8)
         if self._interaction_settings_initial is not None:
-            content_layout.addWidget(self._create_interaction_group())
-        if self._display_mode_initial is not None:
-            content_layout.addWidget(self._create_display_group())
-        content_layout.addWidget(self._create_layout_group())
+            widget_layout.addWidget(self._create_interaction_group())
+        else:
+            note = QtWidgets.QLabel("No widget interaction settings are available.")
+            widget_layout.addWidget(note)
+        widget_layout.addStretch(1)
+        self.settings_tabs.addTab(widget_page,"Widget Settings")
 
+        self._slm_scroll = QtWidgets.QScrollArea(self.settings_tabs)
+        self._slm_scroll.setWidgetResizable(True)
+        self._slm_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self._slm_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self._slm_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        slm_content = QtWidgets.QWidget(self._slm_scroll)
+        slm_layout = QtWidgets.QVBoxLayout(slm_content)
+        slm_layout.setContentsMargins(8,8,8,8)
+        slm_layout.setSpacing(10)
+        slm_layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
+        if self._display_mode_initial is not None:
+            slm_layout.addWidget(self._create_display_group())
+        slm_layout.addWidget(self._create_layout_group())
+        if self._host_catalog is not None:
+            host_label = self._host_name or "Host"
+            host_box = QtWidgets.QGroupBox(f"{host_label} Control — SLM-wide settings")
+            host_layout = QtWidgets.QVBoxLayout(host_box)
+            host_layout.setContentsMargins(8,8,8,8)
+            self._host_default_editor = HostControlPolicyEditor(
+                catalog=self._host_catalog,policies=self._host_defaults,
+                host_name=self._host_name,parent=host_box,
+            )
+            self._host_default_editor.setMinimumHeight(260)
+            self._host_default_editor.sigPoliciesChanged.connect(
+                self._on_host_defaults_changed,
+            )
+            host_layout.addWidget(self._host_default_editor)
+            slm_layout.addWidget(host_box,1)
+        slm_layout.addStretch(1)
+        self._slm_scroll.setWidget(slm_content)
+        self.settings_tabs.addTab(self._slm_scroll,"SLM Settings")
+
+        section_page = QtWidgets.QWidget(self.settings_tabs)
+        section_layout = QtWidgets.QVBoxLayout(section_page)
+        section_layout.setContentsMargins(8,8,8,8)
+        section_layout.setSpacing(8)
         description = QtWidgets.QLabel(
-            "Configure each section's full interface and Focused View."
+            "Configure each section's structure, Focused View and Host Control."
         )
         description.setWordWrap(True)
-        content_layout.addWidget(description)
+        section_layout.addWidget(description)
 
-        self.section_tabs = QtWidgets.QTabWidget()
+        self.section_tabs = QtWidgets.QTabWidget(section_page)
         self.section_tabs.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Expanding,
         )
@@ -175,7 +208,11 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             structure_layout.addWidget(
                 self._create_interface_group(section_key,snapshot),
             )
-            structure_layout.addWidget(editor,1)
+            structure_scroll = QtWidgets.QScrollArea(structure_page)
+            structure_scroll.setWidgetResizable(True)
+            structure_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+            structure_scroll.setWidget(editor)
+            structure_layout.addWidget(structure_scroll,1)
             warning = QtWidgets.QLabel(
                 "Disabling a group or removing an item discards its current "
                 "values. Adding it again later recreates it from registry defaults."
@@ -188,7 +225,11 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             focused_page = QtWidgets.QWidget(settings_tabs)
             focused_layout = QtWidgets.QVBoxLayout(focused_page)
             focused_layout.setContentsMargins(6,6,6,6)
-            focused_layout.addWidget(focused_editor,1)
+            focused_scroll = QtWidgets.QScrollArea(focused_page)
+            focused_scroll.setWidgetResizable(True)
+            focused_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+            focused_scroll.setWidget(focused_editor)
+            focused_layout.addWidget(focused_scroll,1)
             settings_tabs.addTab(focused_page,"Focused View")
             if self._host_catalog is not None:
                 active_target = snapshot.state.cgh.selected_target
@@ -197,31 +238,22 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
                     policies=self._host_initial.sections.get(section_key,{}),
                     inherited=self._host_defaults,
                     active_targets=(active_target,) if snapshot.state.cgh.enabled else (),
-                    parent=settings_tabs,
+                    host_name=self._host_name,parent=settings_tabs,
                 )
                 self._host_section_editors[section_key] = host_editor
-                settings_tabs.addTab(host_editor,"Host Control")
+                settings_tabs.addTab(host_editor,f"{self._host_name or 'Host'} Control")
 
             page_layout.addWidget(settings_tabs,1)
             self.section_tabs.addTab(
                 page,self._section_titles[section_key],
             )
+        section_layout.addWidget(self.section_tabs,1)
+        self.settings_tabs.addTab(section_page,"Section Settings")
         if initial_section_key in section_keys:
-            self.section_tabs.setCurrentIndex(
-                section_keys.index(initial_section_key),
-            )
-        if self._host_catalog is not None:
-            defaults_button = QtWidgets.QPushButton("Host Control — SLM defaults…")
-            defaults_button.setToolTip(
-                "Set shared host permissions and change categories. "
-                "Sections can inherit or override each setting."
-            )
-            defaults_button.clicked.connect(self._edit_host_defaults)
-            content_layout.addWidget(defaults_button)
-        content_layout.addWidget(self.section_tabs,1)
-
-        self._content_scroll.setWidget(content)
-        layout.addWidget(self._content_scroll,1)
+            self.section_tabs.setCurrentIndex(section_keys.index(initial_section_key))
+            self.settings_tabs.setCurrentWidget(section_page)
+        else:
+            self.settings_tabs.setCurrentWidget(self._slm_scroll)
 
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok
@@ -571,27 +603,13 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         keys = self._layout_initial_signature.section_keys
         return None if not keys else keys[-1]
 
-    def _edit_host_defaults(self) -> None:
-        dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle("SLM Host Control defaults")
-        dialog.resize(620,480)
-        layout = QtWidgets.QVBoxLayout(dialog)
-        editor = HostControlPolicyEditor(
-            catalog=self._host_catalog,policies=self._host_defaults,parent=dialog,
-        )
-        layout.addWidget(editor)
-        buttons = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel,
-        )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        result = dialog.exec_() if hasattr(dialog,"exec_") else dialog.exec()
-        if result == QtWidgets.QDialog.Accepted:
-            self._host_defaults = editor.policies()
-            for section_editor in self._host_section_editors.values():
-                section_editor.set_inherited(self._host_defaults)
-        dialog.deleteLater()
+    def _on_host_defaults_changed(self) -> None:
+        """Show effective SLM policy changes in all non-customized section rows."""
+        if self._host_default_editor is None:
+            return
+        self._host_defaults = self._host_default_editor.policies()
+        for section_editor in self._host_section_editors.values():
+            section_editor.set_inherited(self._host_defaults)
 
     def changed_host_control(self) -> HostControlPreferences | None:
         if self._host_initial is None:
@@ -737,6 +755,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         focused_editing: Mapping[str,FocusedEditingPreferences] | None=None,
         host_catalog=None,
         host_control: HostControlPreferences | None=None,
+        host_name: str | None=None,
         initial_section_key: str | None=None,
         title: str="SLM settings",
         parent: QtWidgets.QWidget | None=None,
@@ -751,6 +770,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             focused_editing=focused_editing,
             host_catalog=host_catalog,
             host_control=host_control,
+            host_name=host_name,
             initial_section_key=initial_section_key,
             title=title,
             parent=parent,

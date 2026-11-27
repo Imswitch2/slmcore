@@ -14,8 +14,15 @@ class SLMHostServices:
 
     device: SLMDeviceProvider | None = None
     measurement_provider: MeasurementProvider | None = None
+    # Optional UI label for the embedding application (e.g. "ImSwitch").
+    # Never persisted in SLM configurations or permission policies.
+    host_name: str | None = None
 
     def __post_init__(self) -> None:
+        if self.host_name is not None:
+            if not isinstance(self.host_name,str):
+                raise TypeError("host_name must be a string or None")
+            object.__setattr__(self,"host_name",self.host_name.strip() or None)
         device = self.device
         if device is not None and not isinstance(device,SLMDeviceProvider):
             raise TypeError("device must be an SLMDeviceProvider or None")

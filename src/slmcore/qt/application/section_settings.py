@@ -80,6 +80,7 @@ class SectionSettingsManager(QtCore.QObject):
                 self.controller.startup_preferences.host_control()
                 if self.controller.startup_preferences is not None else None
             ),
+            host_name=self.controller.host_services.host_name,
             initial_section_key=self.section_host.current_section_key(),
             title="%s settings" % self.controller.display_name,
             parent=self.section_host,
