@@ -269,6 +269,8 @@ def test_host_control_uses_optional_host_name_to_explain_permissions():
         host_name="ImSwitch",
     )
     try:
+        assert dialog._host_default_editor is None
+        dialog.settings_tabs.setCurrentIndex(0)
         slm_editor = dialog._host_default_editor
         assert "ImSwitch can read or change" in slm_editor.description_label.text()
         assert "every SLM and section" in slm_editor.description_label.text()
@@ -290,6 +292,7 @@ def test_host_control_uses_optional_host_name_to_explain_permissions():
         host_catalog=build_host_parameter_catalog(DEFAULT_REGISTRIES),
     )
     try:
+        generic.settings_tabs.setCurrentIndex(0)
         assert generic._host_default_editor.tree.headerItem().text(1) == "Host access"
         assert "an external application" in generic._host_default_editor.description_label.text()
     finally:
@@ -315,6 +318,10 @@ def test_parameter_policies_are_one_global_widget_settings_editor():
     try:
         assert dialog.settings_tabs.currentIndex() == 2
         assert dialog.section_tabs.currentIndex() == 1
+        assert dialog._host_default_editor is None
+        assert len(dialog.findChildren(HostControlPolicyEditor)) == 0
+        assert dialog.changed_host_control() is None
+        dialog.settings_tabs.setCurrentIndex(0)
         assert len(dialog.findChildren(HostControlPolicyEditor)) == 1
         assert dialog.settings_tabs.widget(0).isAncestorOf(dialog._host_default_editor)
         assert not dialog.settings_tabs.widget(1).isAncestorOf(dialog._host_default_editor)
@@ -323,6 +330,9 @@ def test_parameter_policies_are_one_global_widget_settings_editor():
         assert access.currentData() == "read"
         assert category.currentData() == "protected"
         access.setCurrentIndex(access.findData("write"))
+        dialog.settings_tabs.setCurrentIndex(2)
+        dialog.settings_tabs.setCurrentIndex(0)
+        assert len(dialog.findChildren(HostControlPolicyEditor)) == 1
         updated = dialog.changed_host_control()
         assert updated.policy("sec_0",focal.policy_key) == updated.policy("sec_1",focal.policy_key)
         assert updated.policy("sec_0",focal.policy_key).access.value == "write"
@@ -347,6 +357,11 @@ def test_parameter_policies_keep_unknown_keys_unchanged():
         host_control=prefs,
     )
     try:
+        # Policies are preserved even if Widget Settings is never visited.
+        assert dialog.changed_host_control() is None
+        assert dialog.changes().host_control is None
+        assert dialog._host_default_editor is None
+        dialog.settings_tabs.setCurrentIndex(0)
         assert dialog.changed_host_control() is None
         access,_ = dialog._host_default_editor._rows[focal.policy_key]
         access.setCurrentIndex(access.findData("write"))
@@ -371,6 +386,8 @@ def test_global_parameter_editor_allows_zernike_writes_but_not_lattice_writes():
         host_catalog=catalog,
     )
     try:
+        assert dialog.findChildren(HostControlPolicyEditor) == []
+        dialog.settings_tabs.setCurrentIndex(0)
         editors = dialog.findChildren(HostControlPolicyEditor)
         assert len(editors) == 1
         editor = editors[0]
