@@ -459,7 +459,7 @@ class ParamField(QtWidgets.QWidget):
             else:
                 accent = self.label.palette().color(QtGui.QPalette.Highlight).name()
                 self.label.setText(
-                    f'{escape(label)} <span style="color:{accent}">●</span>:'
+                    f'{escape(label)}: <span style="color:{accent}">●</span>'
                 )
         elif isinstance(self.editor,QtWidgets.QCheckBox):
             self.editor.setText(label)
