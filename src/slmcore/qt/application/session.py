@@ -59,6 +59,11 @@ class SLMQtSession(QtCore.QObject):
     sigControlModeAvailabilityChanged = QtCore.Signal(bool)
     sigHostParametersChanged = QtCore.Signal(str,object)
     sigHostParameterOperationFailed = QtCore.Signal(str,object)
+    # Feedback measurement context, not calibration inspection or the optical state.
+    sigMeasurementObservationPlaneChanged = QtCore.Signal(str,object)
+    # Emitted only after a config-load commit; outcome describes partial failures.
+    # Frame publication/upload may still follow this notification.
+    sigConfigurationLoaded = QtCore.Signal(object)
 
     def __init__(
         self,
@@ -93,6 +98,13 @@ class SLMQtSession(QtCore.QObject):
         self._control_mode_available = True
         self._runtime_replacement_state = None
         self.host_parameters = QtHostParameterFacade(self)
+        # A feedback-state refresh covers more than plane selection. Track the
+        # selected plane so the public signal is emitted only for real changes,
+        # including changes made in the CGH feedback window.
+        self._measurement_plane_snapshot = {
+            key:application_session.feedback.active_observation_plane(key)
+            for key in runtime.section_keys
+        }
 
         callbacks = SLMSessionCallbacks(
             on_frame_changed=self.sigFrameChanged.emit,
@@ -191,6 +203,41 @@ class SLMQtSession(QtCore.QObject):
     @property
     def observation_plane_service(self):
         return self._application_session.observation_planes
+
+    def _require_measurement_plane_owner(self,section_key: str | None=None) -> None:
+        """Keep host observation-context access on the owning Qt thread."""
+        self._require_active()
+        if QtCore.QThread.currentThread() != self.thread():
+            raise RuntimeError(
+                "SLM measurement observation plane access requires the SLMQtSession Qt thread"
+            )
+        if section_key is not None:
+            self._require_section(str(section_key))
+
+    def list_measurement_observation_planes(self) -> tuple[str,...]:
+        """Return configured feedback measurement-plane names (not calibration selection)."""
+        self._require_measurement_plane_owner()
+        return tuple(plane.name for plane in self.feedback_service.observation_planes())
+
+    def get_measurement_observation_plane(self,section_key: str) -> str | None:
+        """Return the active *measurement* plane for one physical SLM section."""
+        self._require_measurement_plane_owner(section_key)
+        return self.feedback_service.active_observation_plane(str(section_key))
+
+    def select_measurement_observation_plane(
+        self,section_key: str,observation_plane_name: str | None,
+    ) -> bool:
+        """Select feedback measurement context without touching optics or CGH.
+
+        Uses the same application service as the CGH feedback window. Its
+        existing validation and Fast Config restriction remain authoritative.
+        Returns False on a no-op. Changing the selection emits
+        ``sigMeasurementObservationPlaneChanged`` via the feedback callback.
+        """
+        self._require_measurement_plane_owner(section_key)
+        return self.feedback_service.select_observation_plane(
+            str(section_key),observation_plane_name,
+        )
 
     @property
     def observation_geometry_service(self):
@@ -806,6 +853,10 @@ class SLMQtSession(QtCore.QObject):
         self._calibration.runtime_replaced()
         self._section_settings.runtime_replaced()
         old_binding.deleteLater()
+        self._measurement_plane_snapshot = {
+            key:self.feedback_service.active_observation_plane(key)
+            for key in runtime.section_keys
+        }
         self.synchronize_all_sections()
 
     def _on_application_config_committed(
@@ -840,6 +891,10 @@ class SLMQtSession(QtCore.QObject):
         text = "; ".join(messages)
         has_failures = bool(failure_messages)
         self.sigStatusChanged.emit(text,has_failures)
+        # Report the committed configuration even if some sections failed to
+        # restore: consumers inspect outcome.failed_section_snapshots/report.
+        # This says nothing about whether the resulting frame was uploaded.
+        self.sigConfigurationLoaded.emit(outcome)
         if text and not has_failures:
             # Config compatibility/missing-resource notices are warnings, not
             # runtime failures.  Keep them visible in the compact elided status
@@ -1014,6 +1069,14 @@ class SLMQtSession(QtCore.QObject):
             self._configuration.schedule_dirty_refresh()
 
     def _on_feedback_state_changed(self,section_key: str) -> None:
+        # Both manual selection in the feedback window and public host
+        # selection use this callback. Other feedback updates must not emit
+        # misleading observation-plane events.
+        current = self.feedback_service.active_observation_plane(section_key)
+        previous = self._measurement_plane_snapshot.get(section_key)
+        if current != previous:
+            self._measurement_plane_snapshot[section_key] = current
+            self.sigMeasurementObservationPlaneChanged.emit(section_key,current)
         self.synchronize_feedback_state(section_key)
 
     def _on_position_reference_changed(self,section_key: str) -> None:

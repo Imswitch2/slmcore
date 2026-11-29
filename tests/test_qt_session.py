@@ -75,7 +75,7 @@ class _Executor:
         self.disposed = True
 
 
-def _session(*,auto_upload_frame=True,executor=None):
+def _session(*,auto_upload_frame=True,executor=None,observation_plane_store=None):
     _app()
     from slmcore import SLMSession
     from slmcore.qt import SLMPanel,SLMQtSession
@@ -97,6 +97,7 @@ def _session(*,auto_upload_frame=True,executor=None):
         ),
         cgh_executor=executor,
         auto_upload_frame=auto_upload_frame,
+        observation_plane_store=observation_plane_store,
     )
     session = SLMQtSession(
         application_session=application,panel=panel,
@@ -333,6 +334,101 @@ def test_cgh_window_reopened_after_config_prepare_survives_delayed_destroy(tmp_p
         # A subsequent backend refresh still reaches the reopened window.
         session.feedback_service.select_observation_plane("sec_0","Sample")
         assert selector.currentData() == "Sample"
+    finally:
+        session.dispose()
+        collection.deleteLater()
+
+
+def test_public_measurement_observation_api_tracks_manual_and_host_selection(tmp_path):
+    from slmcore.workspace.observation_plane_store import (
+        ObservationPlaneDefinition,ObservationPlaneStore,
+    )
+
+    _app()
+    store = ObservationPlaneStore(tmp_path)
+    store.add(ObservationPlaneDefinition(name="Intermediate"))
+    store.add(ObservationPlaneDefinition(name="Sample"))
+    runtime,collection,session,_uploads = _session(observation_plane_store=store)
+    selection_events = []
+    session.sigMeasurementObservationPlaneChanged.connect(
+        lambda section,plane:selection_events.append((section,plane))
+    )
+    before = np.array(runtime.artifacts.eightbit,copy=True)
+
+    try:
+        assert session.list_measurement_observation_planes() == (
+            "Intermediate","Sample",
+        )
+        assert session.get_measurement_observation_plane("sec_0") is None
+        assert session.select_measurement_observation_plane("sec_0","Intermediate")
+        assert session.get_measurement_observation_plane("sec_0") == "Intermediate"
+        assert selection_events == [("sec_0","Intermediate")]
+
+        # Selecting the same plane and unrelated feedback refreshes are silent.
+        assert not session.select_measurement_observation_plane("sec_0","Intermediate")
+        session._on_feedback_state_changed("sec_0")
+        assert len(selection_events) == 1
+
+        # CGH window selection uses the same underlying feedback service.
+        assert session.feedback_service.select_observation_plane("sec_0","Sample")
+        assert selection_events[-1] == ("sec_0","Sample")
+        assert session.get_measurement_observation_plane("sec_0") == "Sample"
+
+        with pytest.raises(KeyError):
+            session.select_measurement_observation_plane("missing","Sample")
+        with pytest.raises(KeyError):
+            session.select_measurement_observation_plane("sec_0","Unknown")
+        assert selection_events[-1] == ("sec_0","Sample")
+
+        np.testing.assert_array_equal(runtime.artifacts.eightbit,before)
+    finally:
+        session.dispose()
+        collection.deleteLater()
+
+
+def test_public_measurement_observation_api_rejects_fast_config(tmp_path):
+    from slmcore.workspace.observation_plane_store import (
+        ObservationPlaneDefinition,ObservationPlaneStore,
+    )
+    from slmcore.application.control_mode import SLMControlMode
+
+    _app()
+    store=ObservationPlaneStore(tmp_path)
+    store.add(ObservationPlaneDefinition(name="Intermediate"))
+    _runtime_value,collection,session,_uploads = _session(observation_plane_store=store)
+    try:
+        # Direct service selection enforces Editor mode; public API must not
+        # circumvent it, even when selection is a no-op.
+        session._application_session._control_mode = SLMControlMode.FAST_CONFIG
+        assert session.get_measurement_observation_plane("sec_0") == "Intermediate"
+        with pytest.raises(RuntimeError,match="Fast Config"):
+            session.select_measurement_observation_plane("sec_0","Intermediate")
+    finally:
+        session._application_session._control_mode = SLMControlMode.EDITOR
+        session.dispose()
+        collection.deleteLater()
+
+
+def test_configuration_load_commit_emits_public_outcome():
+    from slmcore.application.configuration import ConfigLoadOutcome
+
+    _app()
+    _runtime_value,collection,session,_uploads = _session()
+    committed = []
+    session.sigConfigurationLoaded.connect(committed.append)
+    try:
+        # The event uses the committed outcome, including partial failures,
+        # not a guessed "success" boolean or a frame-upload notification.
+        outcome = ConfigLoadOutcome(
+            path="/tmp/config.h5",metadata=object(),report=None,
+            runtime_replaced=False,failed_section_snapshots={"sec_0":object()},
+        )
+        session._on_application_config_committed(outcome)
+        assert committed == [outcome]
+        assert "sec_0" in committed[0].failed_section_snapshots
+        # Ordinary feedback updates are not configuration-load notifications.
+        session._on_feedback_state_changed("sec_0")
+        assert committed == [outcome]
     finally:
         session.dispose()
         collection.deleteLater()
