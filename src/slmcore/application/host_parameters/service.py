@@ -13,8 +13,8 @@ from typing import Any, Mapping
 
 from ...core.engine.state import ParamPath
 from ...setup.host_control import HostChangeCategory, HostParameterAccess
-from .catalog import build_host_parameter_catalog
-from .policy import HostParameterPolicyResolver
+from .catalog import build_host_parameter_catalog,registry_signature
+from .policy import HostParameterPolicyResolver,HostParameterCapability
 
 
 class HostParameterConflictError(RuntimeError):
@@ -60,6 +60,11 @@ class HostParameterService:
         self._baseline = {}  # section -> saved SLMSectionState
         self._overrides: dict[tuple[str,str],HostParameterOverride] = {}
         self._host_depth = 0
+        # Registry metadata is immutable between registry edits and is never
+        # tied to a section's current values or the workspace's policies.
+        self._definitions = None
+        self._definitions_registries = None
+        self._definitions_signature = None
         self._initialize_saved_baseline()
 
     def _initialize_saved_baseline(self):
@@ -79,37 +84,84 @@ class HostParameterService:
         session._require_section(section_key)
         return session.runtime._get_section(section_key)
 
+    def _schema(self):
+        registries = self._session.runtime.registries
+        signature = registry_signature(registries)
+        if (self._definitions is None or registries is not self._definitions_registries
+                or signature != self._definitions_signature):
+            definitions = build_host_parameter_catalog(registries)
+            self._definitions = definitions
+            self._definitions_registries = registries
+            self._definitions_signature = signature
+        return self._definitions
+
     def _catalog(self,section_key):
+        return self._schema().for_runtime(self._runtime(section_key))
+
+    def capability(self,section_key,path):
+        """Cheap path-specific capability; always resolves live availability/policy.
+
+        No full registry schema or section catalog is reconstructed for this
+        query. Unknown or unauthorized paths return None. Live parameter
+        values are deliberately not part of the capability result.
+        """
         runtime = self._runtime(section_key)
-        return build_host_parameter_catalog(self._session.runtime.registries,runtime=runtime)
+        definitions = self._schema()
+        definition = definitions.get(tuple(path))
+        if definition is None or definition.spec.hidden or not definition.spec.policy_visible \
+                or not definition.spec.host_exposable:
+            return None
+        policy = self._session.parameter_policies.preferences.policy(
+            section_key,definition.policy_key,
+        )
+        if policy.access not in (HostParameterAccess.READ,HostParameterAccess.WRITE):
+            return None
+        entry = definitions.for_runtime_path(
+            runtime,definition.path,include_value=False,
+        )
+        return HostParameterCapability(
+            entry,policy,editor_mode=bool(self._session.editor_writes_allowed),
+        )
 
     def _resolver(self,section_key):
         preference = self._session.parameter_policies.preferences
         return HostParameterPolicyResolver(self._catalog(section_key),preference)
 
     def catalog(self,section_key,*,include_unavailable=False):
-        """Visible host-authorized entries, paired with effective policy."""
-        resolver = self._resolver(section_key)
-        return tuple(
-            (entry,resolver.effective(section_key,entry.path))
-            for entry in resolver.authorized_entries(
-                section_key,include_unavailable=include_unavailable,
-            )
-        )
+        """List authorized parameters without traversing unexposed runtime fields.
+
+        Most deployments authorize only a few parameters. Policies are read
+        afresh and only authorized entries need current section inspection.
+        """
+        runtime = self._runtime(section_key)
+        preferences = self._session.parameter_policies.preferences
+        definitions = self._schema()
+        result = []
+        for definition in definitions.entries:
+            spec = definition.spec
+            if not spec.host_exposable or not spec.policy_visible or spec.hidden:
+                continue
+            policy = preferences.policy(section_key,definition.policy_key)
+            if policy.access not in (HostParameterAccess.READ,HostParameterAccess.WRITE):
+                continue
+            entry = definitions.for_runtime_path(runtime,definition.path)
+            if include_unavailable or entry.available:
+                result.append((entry,policy))
+        return tuple(result)
 
     def get(self,section_key,path):
         if not self._session.editor_writes_allowed:
             raise RuntimeError("Editable host parameter values are unavailable in Fast Config mode")
         path = tuple(path)
-        resolver = self._resolver(section_key)
-        if not resolver.may_read(section_key,path):
+        capability = self.capability(section_key,path)
+        if capability is None or not capability.can_read:
             raise PermissionError(f"Host cannot read {path!r} in {section_key!r}")
         return self._session.runtime.get_section_parameter(section_key,path)
 
     def get_config(self,section_key,path):
         path = tuple(path)
-        resolver = self._resolver(section_key)
-        if not resolver.may_read(section_key,path):
+        capability = self.capability(section_key,path)
+        if capability is None or not capability.permitted_read:
             raise PermissionError(f"Host cannot read {path!r} in {section_key!r}")
         state = self._baseline.get(section_key)
         if state is None:

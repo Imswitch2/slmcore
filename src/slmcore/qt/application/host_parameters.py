@@ -30,6 +30,11 @@ class QtHostParameterFacade:
         self._require_owner_thread()
         return self._service.catalog(section_key,include_unavailable=include_unavailable)
 
+    def capability(self,section_key,path):
+        """Read one live capability without rebuilding the parameter catalog."""
+        self._require_owner_thread()
+        return self._service.capability(section_key,path)
+
     def get(self,section_key,path):
         self._require_owner_thread()
         return self._service.get(section_key,path)

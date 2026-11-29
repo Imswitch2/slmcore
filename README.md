@@ -405,7 +405,11 @@ provided via `SLMHostServices(host_name=...)`. These settings apply across the
 workspace; actual host access is denied until explicitly authorized.
 
 The application and Qt sessions expose `host_parameters` for authorized reads,
-updates, and selective restoration to saved configuration values. Host writes
+updates, and selective restoration to saved configuration values. A single
+parameter can be inspected with `host_parameters.capability(section_key, path)`:
+the result reports present/active status and effective read/write permission.
+Registry-derived metadata is cached per application session; live values and
+workspace permissions are always read from the current state. Host writes
 run through normal validated section updates. A permission group (such as
 Zernike coefficients) need not be a coupled restoration transaction. Writes to
 coupled multifoci lattice geometry remain unavailable until their lock state

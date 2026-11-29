@@ -81,6 +81,8 @@ def test_qt_host_write_flushes_editor_then_displays_override_and_restores(tmp_pa
         session.sigHostParametersChanged.connect(
             lambda key,event:events.append((key,event.reason,event.changed_paths)),
         )
+        capability = session.host_parameters.capability(section,FOCAL)
+        assert capability is not None and capability.can_write
         result = session.host_parameters.apply(
             section,{FOCAL:180.0},source="ImSwitch / Intermediate",
             allow_unsaved_changes=True,

@@ -6,7 +6,7 @@ neither modifies runtime state nor grants host permissions.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass,field,replace
 from types import MappingProxyType
 from typing import Any,Mapping
 
@@ -64,25 +64,61 @@ class HostParameterEntry:
 @dataclass(frozen=True)
 class HostParameterCatalog:
     entries: tuple[HostParameterEntry,...]
+    _by_path: Mapping[ParamPath,HostParameterEntry] = field(
+        init=False,repr=False,compare=False,
+    )
+    _policy_groups: Mapping[str,tuple[HostParameterEntry,...]] = field(
+        init=False,repr=False,compare=False,
+    )
 
     def __post_init__(self) -> None:
         entries = tuple(self.entries)
-        paths = [entry.path for entry in entries]
-        if len(paths) != len(set(paths)):
+        by_path = {entry.path:entry for entry in entries}
+        if len(entries) != len(by_path):
             raise ValueError("Host parameter catalog contains duplicate paths")
+        grouped: dict[str,list[HostParameterEntry]] = {}
+        for entry in entries:
+            if not entry.spec.hidden and entry.spec.policy_visible:
+                grouped.setdefault(entry.policy_key,[]).append(entry)
         object.__setattr__(self,"entries",entries)
+        object.__setattr__(self,"_by_path",MappingProxyType(by_path))
+        object.__setattr__(self,"_policy_groups",MappingProxyType({
+            key:tuple(members) for key,members in grouped.items()
+        }))
 
     def get(self,path: ParamPath) -> HostParameterEntry | None:
-        path = tuple(path)
-        return next((entry for entry in self.entries if entry.path == path),None)
+        """Index-based lookup; does not inspect any runtime or rebuild metadata."""
+        return self._by_path.get(tuple(path))
 
     def policy_groups(self) -> Mapping[str,tuple[HostParameterEntry,...]]:
-        grouped: dict[str,list[HostParameterEntry]] = {}
-        for entry in self.entries:
-            if entry.spec.hidden or not entry.spec.policy_visible:
-                continue
-            grouped.setdefault(entry.policy_key,[]).append(entry)
-        return MappingProxyType({key:tuple(members) for key,members in grouped.items()})
+        return self._policy_groups
+
+    def for_runtime(self,runtime: Any) -> "HostParameterCatalog":
+        """Project definitions onto the *current* runtime (no cached values)."""
+        present = {parameter.path:parameter.value for parameter in runtime.iter_parameters()}
+        state = runtime.state
+        return HostParameterCatalog(tuple(
+            replace(entry,
+                    present=entry.path in present,
+                    available=(entry.path in present and _is_active(state,entry.path)),
+                    value=present.get(entry.path))
+            for entry in self.entries
+        ))
+
+    def for_runtime_path(
+        self,runtime: Any,path: ParamPath,*,include_value: bool=True,
+    ) -> HostParameterEntry | None:
+        """Resolve one path, optionally without accessing its live value."""
+        definition = self.get(path)
+        if definition is None:
+            return None
+        try:
+            owner,key,_spec = runtime.resolve_parameter(definition.path)
+        except KeyError:
+            return definition  # Registered parameter, not present in this section.
+        return replace(definition,present=True,
+                       available=_is_active(runtime.state,definition.path),
+                       value=owner.get_param_value(key) if include_value else None)
 
 
 def _is_active(section: SLMSectionState,path: ParamPath) -> bool:
@@ -103,6 +139,19 @@ def _is_active(section: SLMSectionState,path: ParamPath) -> bool:
     return True
 
 
+def registry_signature(registries: SLMRegistries) -> tuple:
+    """Detect supported registry changes, including plugin registration/replacement.
+
+    Registration objects and their ParamSpec mappings are immutable. A shallow
+    identity signature detects edits to the registries' mutable dictionaries,
+    without rebuilding a default section on routine capability queries.
+    """
+    return tuple(
+        (name,tuple((key,id(registration)) for key,registration in getattr(registries,name).items()))
+        for name in ("patterns","aberrations","targets","algorithms")
+    )
+
+
 def build_host_parameter_catalog(
     registries: SLMRegistries,
     *,
@@ -117,23 +166,14 @@ def build_host_parameter_catalog(
         raise TypeError("registries must be SLMRegistries")
     if runtime is not None and runtime.registries is not registries:
         raise ValueError("Runtime and catalog must use the same registries")
+    # Build immutable metadata once; session services retain this result.
     template = SLMSectionState.create(registries)
-    present = (
-        {entry.path:entry.value for entry in runtime.iter_parameters()}
-        if runtime is not None else {}
-    )
-    entries = []
-    for parameter in template.iter_parameters():
-        spec = parameter.spec
-        path = parameter.path
-        exists = path in present
-        entries.append(HostParameterEntry(
-            path=path,
-            spec=spec,
-            policy_key=policy_key_for_path(path,spec),
-            restoration_key=restoration_key_for_path(path,spec),
-            present=exists,
-            available=(exists and _is_active(runtime.state,path)) if runtime is not None else False,
-            value=present[path] if exists else None,
-        ))
-    return HostParameterCatalog(tuple(entries))
+    definitions = HostParameterCatalog(tuple(
+        HostParameterEntry(
+            path=parameter.path,
+            spec=parameter.spec,
+            policy_key=policy_key_for_path(parameter.path,parameter.spec),
+            restoration_key=restoration_key_for_path(parameter.path,parameter.spec),
+        ) for parameter in template.iter_parameters()
+    ))
+    return definitions if runtime is None else definitions.for_runtime(runtime)

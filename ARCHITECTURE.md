@@ -130,7 +130,13 @@ for all SLMs and sections in that workspace. `ParamSpec` and the registries
 supply the discoverable parameter catalog. A parameter's developer-supported
 host eligibility (`host_exposable`) is distinct from its user-configured
 Read / Write permission and Alignment / Normal / Protected classification.
-Unknown or hidden entries do not grant access.
+Unknown or hidden entries do not grant access. `HostParameterService`
+retains an indexed registry-derived schema, rebuilding it only when the
+registries change. Live section availability and workspace policies are
+checked at query time, not cached with those definitions. The public
+`host_parameters.capability(section_key, path)` inspects one path without
+traversing all parameter definitions; full catalog queries inspect only
+parameters that are actually host-authorized.
 
 `HostParameterService` belongs to each application session: it validates host
 writes through ordinary section updates and retains per-section, per-parameter

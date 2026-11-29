@@ -45,3 +45,40 @@ class HostParameterPolicyResolver:
                      if entry.spec.host_exposable and entry.spec.policy_visible and not entry.spec.hidden and (include_unavailable or entry.available)
                      and self.effective(section_key,entry.path).access
                      in (HostParameterAccess.READ,HostParameterAccess.WRITE))
+
+
+@dataclass(frozen=True)
+class HostParameterCapability:
+    """Effective, *current* permission and availability for one parameter.
+
+    Unlike a cached schema entry, this result reflects the section's present
+    topology and the latest workspace policy at the time of the query.
+    """
+    entry: HostParameterEntry
+    policy: HostParameterPolicy
+    editor_mode: bool = True
+
+    @property
+    def permitted_read(self) -> bool:
+        """Host authorization, independent of the current Editor/Fast mode."""
+        spec = self.entry.spec
+        return bool(spec.host_exposable and spec.policy_visible and not spec.hidden
+                    and self.entry.available and self.policy.access in
+                    (HostParameterAccess.READ,HostParameterAccess.WRITE))
+
+    @property
+    def writable_in_editor(self) -> bool:
+        """Whether a write is supported when Editor mode is active."""
+        # Linked lattice geometry still lacks a reversible atomic host update.
+        return bool(self.permitted_read and self.policy.access is HostParameterAccess.WRITE
+                    and self.entry.spec.host_restore_group is None)
+
+    @property
+    def can_read(self) -> bool:
+        """Whether the effective live parameter can currently be read."""
+        return self.editor_mode and self.permitted_read
+
+    @property
+    def can_write(self) -> bool:
+        """Whether a host write is currently possible before runtime validation."""
+        return self.editor_mode and self.writable_in_editor
