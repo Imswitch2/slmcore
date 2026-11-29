@@ -1,4 +1,4 @@
-"""07ter-C: shared policy is not a shared restoration transaction."""
+"""Shared permission policies and independent restoration transactions."""
 import pytest
 
 from slmcore import DEFAULT_REGISTRIES

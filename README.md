@@ -279,6 +279,7 @@ The default layout is:
 <root>/
 ├── mappings.json
 ├── observation_planes.json
+├── parameter_policies.json
 ├── configs/<serial>/
 ├── corrections/<serial>/
 ├── calibrations/<serial>/<section>/<mapping>.json
@@ -293,6 +294,11 @@ intentionally workspace-wide and observation-plane scoped so different sections
 can align against the same detector-space reference.
 
 Embedding hosts normally provide only the workspace root. `slmcore` owns the standard layout below it.
+
+Parameter policies are shared by all SLMs and sections using the workspace.
+`parameter_policies.json` is written sparsely: unconfigured parameters default to
+no host access and Normal change classification. Policies do not belong in
+individual SLM setup files or saved CGH configurations.
 
 ### Setup
 
@@ -389,6 +395,26 @@ Phase 1 intentionally keeps ordinary metric conversion effectively diagonal.
 The stored 2×2 representation remains available, but generalized off-diagonal
 parameter conversion and cross-observation-plane coordinate transforms are not
 part of the current contract.
+
+## Host parameter control
+
+In **Widget Settings → Parameter Policies**, choose which registered SLM
+parameters an embedding application may read or change and classify their
+changes as Alignment, Normal, or Protected. The application name can be
+provided via `SLMHostServices(host_name=...)`. These settings apply across the
+workspace; actual host access is denied until explicitly authorized.
+
+The application and Qt sessions expose `host_parameters` for authorized reads,
+updates, and selective restoration to saved configuration values. Host writes
+run through normal validated section updates. A permission group (such as
+Zernike coefficients) need not be a coupled restoration transaction. Writes to
+coupled multifoci lattice geometry remain unavailable until their lock state
+can also be restored safely; Fast Config mode does not accept parameter writes.
+
+Temporary host overrides are shown in the parameter UI but do not alone mark a
+configuration as unsaved. The configuration review distinguishes Alignment,
+Normal, and Protected changes, and saving always uses the **current live state**,
+not a separately synthesized configuration.
 
 ## Configuration and frame reproducibility
 

@@ -1,4 +1,4 @@
-"""Patch 06: host writes use the retained Qt binding and unobtrusive markers."""
+"""Qt host writes use the retained binding and unobtrusive override markers."""
 from __future__ import annotations
 
 from threading import Thread

@@ -1,8 +1,8 @@
-"""Persistent, per-SLM host-control permissions with sparse section overrides.
+"""Workspace-wide parameter permissions and save-review categories.
 
-This is setup preference data, not part of an SLM CGH configuration.
-Unknown catalog policy keys are deliberately preserved on disk; the runtime
-resolver never authorizes them unless a developer-supported entry exists.
+Policies are stored sparsely in the workspace, separately from SLM setup and
+CGH configurations. Unknown catalog keys survive round trips, but the runtime
+never authorizes them without a matching supported parameter definition.
 """
 from __future__ import annotations
 

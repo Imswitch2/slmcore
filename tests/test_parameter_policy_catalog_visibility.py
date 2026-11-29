@@ -1,4 +1,4 @@
-"""07ter-B: concise, stable policy UI without exposing CGH internals."""
+"""Curated parameter-policy catalog without internal CGH controls."""
 import pytest
 
 from slmcore import DEFAULT_REGISTRIES
@@ -63,8 +63,8 @@ def test_zernike_one_policy_group_all_coefficients():
     for entry in entries:
         assert entry.spec.host_exposable
         assert resolver.effective("any",entry.path).category.value == "protected"
-    # Coupled group writes are intentionally disabled until 07ter-C separates
-    # policy grouping from restoration grouping.
+    # Shared Zernike permissions do not imply coupled restoration.
+    # Individual coefficient restoration is tested separately.
 
 
 def test_hidden_parameters_cannot_gain_access_or_protection_by_saved_key():

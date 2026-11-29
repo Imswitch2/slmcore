@@ -1,4 +1,4 @@
-"""M2: readable, non-destructive review and live-only save semantics."""
+"""Readable configuration review and live-state-only saving."""
 import pytest
 
 from slmcore.application.configuration_review import (

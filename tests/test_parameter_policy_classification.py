@@ -1,4 +1,4 @@
-"""Patch 07bis: classification independent of external access, readable review."""
+"""Save-review classification is independent of host access permissions."""
 from slmcore import DEFAULT_REGISTRIES
 from slmcore.application.configuration_review import build_configuration_change_report
 from slmcore.application.host_parameters import (

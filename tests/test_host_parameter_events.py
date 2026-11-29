@@ -1,4 +1,4 @@
-"""Patch 06 host-ledger notifications are toolkit independent."""
+"""Host-parameter override notifications remain toolkit-independent."""
 
 from slmcore.application.session import SLMSessionCallbacks
 from test_host_parameter_service import _session, FOCAL

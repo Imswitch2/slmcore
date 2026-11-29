@@ -109,6 +109,7 @@ Default workspace resources are:
 <workspace>/
 ├── mappings.json
 ├── observation_planes.json
+├── parameter_policies.json
 ├── configs/<serial>/
 ├── corrections/<serial>/
 ├── calibrations/<serial>/<section>/<mapping>.json
@@ -120,7 +121,28 @@ Default workspace resources are:
 Setup/startup preferences are separate from the workspace. They contain startup
 configuration, default mappings, mapping-scoped default FOV correction names,
 feedback-orientation fallbacks, focused-editing preferences, and section display
-mode.
+mode. Workspace-global parameter policies are not part of startup preferences.
+
+## Host parameter policies
+
+`SLMWorkspace.parameter_policy_store` owns one sparse `parameter_policies.json`
+for all SLMs and sections in that workspace. `ParamSpec` and the registries
+supply the discoverable parameter catalog. A parameter's developer-supported
+host eligibility (`host_exposable`) is distinct from its user-configured
+Read / Write permission and Alignment / Normal / Protected classification.
+Unknown or hidden entries do not grant access.
+
+`HostParameterService` belongs to each application session: it validates host
+writes through ordinary section updates and retains per-section, per-parameter
+configuration baselines and temporary overrides. Shared `host_group` policies
+need not imply coupled restoration; `host_restore_group` identifies parameter
+sets whose restoration must be atomic. Coupled lattice writes are currently
+rejected because separate lock intent must also be restored.
+
+The Qt facade synchronizes pending edits and the visible parameters. Fast
+Config mode does not allow ordinary host parameter mutations. Configuration
+review and saving operate on the live state, with semantic feedback summaries
+and selective restoration of supported protected parameters.
 
 ## Calibration workspace
 

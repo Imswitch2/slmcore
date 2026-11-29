@@ -1,8 +1,8 @@
-"""Typed host-eligible parameter discovery from the authoritative SLMCore schema.
+"""Discover parameter metadata and policy groups from the SLMCore schema.
 
-A policy key is scoped to the item (and later to the SLM/section by the
-preferences query), so similarly named groups on two targets do not alias.
-This module intentionally never modifies a runtime or grants permissions.
+Policy keys are scoped to each registered item, not to a physical SLM or
+section. Similarly named groups on different targets cannot alias. Discovery
+neither modifies runtime state nor grants host permissions.
 """
 from __future__ import annotations
 

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass,field,replace
-import logging
-from time import perf_counter
 from typing import Mapping
 
 from qtpy import QtCore,QtGui,QtWidgets
@@ -23,9 +21,6 @@ from ..application.interaction import RuntimeViewInteractionSettings
 from .display import SectionsDisplayMode
 from .focused_editing import FocusedEditingEditor
 from .topology import SectionTopologyEditor
-
-
-_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -74,7 +69,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         title: str="SLM settings",
         parent: QtWidgets.QWidget | None=None,
     ) -> None:
-        construction_start = perf_counter()
         super().__init__(parent)
 
         snapshots = dict(section_snapshots)
@@ -187,7 +181,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         )
         self.section_tabs.setMinimumHeight(420)
         section_keys = tuple(snapshots)
-        sections_start = perf_counter()
         for section_key,snapshot in snapshots.items():
             editor = SectionTopologyEditor(snapshot=snapshot)
             self._editors[section_key] = editor
@@ -238,7 +231,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             self.section_tabs.addTab(
                 page,self._section_titles[section_key],
             )
-        sections_ms = (perf_counter() - sections_start) * 1000
         section_layout.addWidget(self.section_tabs,1)
         self.settings_tabs.addTab(section_page,"Section Settings")
         if initial_section_key in section_keys:
@@ -260,12 +252,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         # the policy editor when opening directly into Section/SLM Settings.
         self.settings_tabs.currentChanged.connect(self._on_settings_tab_changed)
         self._on_settings_tab_changed(self.settings_tabs.currentIndex())
-        total_ms = (perf_counter() - construction_start) * 1000
-        _LOG.debug(
-            "SLM settings construction: total=%.1f ms, section_editors=%.1f ms, "
-            "other=%.1f ms (Parameter Policies deferred unless visible)",
-            total_ms, sections_ms, total_ms - sections_ms,
-        )
 
     def _on_settings_tab_changed(self, index: int) -> None:
         if self.settings_tabs.widget(index) is self._widget_page:
@@ -275,7 +261,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         """Construct the global policy controls only when the page is visited."""
         if self._host_policy_box is None or self._host_default_editor is not None:
             return
-        start = perf_counter()
         editor = HostControlPolicyEditor(
             catalog=self._host_catalog,
             policies=self._host_initial.policies,
@@ -285,9 +270,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         editor.setMinimumHeight(280)
         self._host_policy_box.layout().addWidget(editor)
         self._host_default_editor = editor
-        _LOG.debug("SLM settings Parameter Policies construction: %.1f ms", (
-            perf_counter() - start
-        ) * 1000)
 
     def _create_interaction_group(self) -> QtWidgets.QGroupBox:
         box = QtWidgets.QGroupBox("Interaction settings")
