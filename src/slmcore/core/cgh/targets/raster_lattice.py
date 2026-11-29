@@ -36,6 +36,7 @@ RASTER_RESOLUTION_PARAMS = {
             priority.value for priority in RasterResolutionPriority
         ),
         display_level=ParamDisplayLevel.ADVANCED,
+        policy_visible=False,
         tooltip=(
             "Determines which requested quantity is prioritized when an exact "
             "raster representation is not possible: period, foci count or FOV."
@@ -44,6 +45,7 @@ RASTER_RESOLUTION_PARAMS = {
     "min_foci_delta":ParamSpec(
         -1,int,max_value=0,step=1,editor=EditorKind.SPIN_BOX,
         display_level=ParamDisplayLevel.ADVANCED,
+        policy_visible=False,
         layout_group="foci_delta",
         tooltip=(
             "Minimum allowed change in the number of foci when finding"
@@ -53,6 +55,7 @@ RASTER_RESOLUTION_PARAMS = {
     "max_foci_delta":ParamSpec(
         1,int,min_value=0,step=1,editor=EditorKind.SPIN_BOX,
         display_level=ParamDisplayLevel.ADVANCED,
+        policy_visible=False,
         layout_group="foci_delta",
         tooltip=(
             "Maximum allowed change in the number of foci when finding"

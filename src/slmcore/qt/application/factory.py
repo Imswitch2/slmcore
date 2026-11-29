@@ -18,7 +18,7 @@ from ...setup import (
     SLMStartupPreferences,
     save_slm_startup_preferences,
 )
-from ...workspace import SLMWorkspace
+from ...workspace import SLMWorkspace,ParameterPolicyStore
 from ..panel.panel import SLMPanel
 from ..panel.policy import (
     DEFAULT_SLM_PANEL_LAYOUT_POLICY,
@@ -58,6 +58,10 @@ class SLMQtSessionFactory:
 
         self.registries = registries
         self.workspace = workspace
+        self._parameter_policy_store = (
+            workspace.parameter_policy_store if workspace is not None
+            else ParameterPolicyStore()
+        )
         self._position_reference_store = (
             PositionReferenceStore()
             if workspace is None
@@ -206,6 +210,7 @@ class SLMQtSessionFactory:
                 geometry_orientation_calibration_store=geometry_orientation_calibration_store,
                 observation_registration_store=observation_registration_store,
                 startup_preferences=preference_state,
+                parameter_policy_store=self._parameter_policy_store,
                 display_name=display_name,
                 apply_startup_calibration_defaults=False,
             )

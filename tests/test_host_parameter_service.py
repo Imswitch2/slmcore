@@ -12,13 +12,14 @@ from slmcore.application.host_parameters import (
 )
 from slmcore.application.startup_preferences import StartupPreferencesState
 from slmcore.setup import HostParameterPolicy
+from slmcore.workspace import ParameterPolicyStore
 
 
 FOCAL = ("patterns", "lens_phase", "params", "focal_mm")
 PERIOD = ("cgh", "multi_foci", "params", "period_x_px")
 
 
-def _session(tmp_path, *, authorized=True):
+def _session(tmp_path, *, authorized=True, policy_store=None):
     definition = SLMDefinition(
         identity=SLMIdentity("slm", "host-test"),
         geometry=SLMGeometry(width=32, height=24, pixel_size_um=8),
@@ -27,16 +28,16 @@ def _session(tmp_path, *, authorized=True):
     factory = SLMRuntimeFactory(definition=definition, registries=DEFAULT_REGISTRIES)
     store = SLMWorkspace(tmp_path).config_store(definition.identity, DEFAULT_REGISTRIES)
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    preferences = StartupPreferencesState(SLMStartupPreferences(), lambda _: None)
+    preferences = policy_store if policy_store is not None else ParameterPolicyStore(tmp_path)
     if authorized:
-        preferences.set_host_control_default(
+        preferences.set_policy(
             catalog.get(FOCAL).policy_key,
             HostParameterPolicy("write", "protected"), catalog=catalog,
         )
     session = SLMSession(
         runtime=factory.create_default(),
         configuration_service=SLMConfigurationService(store=store,runtime_factory=factory),
-        runtime_factory=factory,startup_preferences=preferences,
+        runtime_factory=factory,parameter_policy_store=preferences,
     )
     section = session.runtime.section_keys[0]
     session.apply_section_patch(section, {
@@ -97,7 +98,7 @@ def test_no_permission_and_fast_mode_reject_host_change(tmp_path):
 def test_group_write_rejected_before_any_change(tmp_path):
     session, section, prefs = _session(tmp_path)
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    prefs.set_host_control_default(
+    prefs.set_policy(
         catalog.get(PERIOD).policy_key,HostParameterPolicy("write","protected"),catalog=catalog,
     )
     session.save_config("sample")

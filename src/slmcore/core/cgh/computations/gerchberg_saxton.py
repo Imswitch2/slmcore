@@ -22,20 +22,21 @@ from .types import CGHAlgorithmOutput
 
 
 GERCHBERG_SAXTON_PARAMS = {
-    "n_iterations": ParamSpec(50,int,min_value=1,max_value=300),
-    "weighted_gs": ParamSpec(True,bool),
+    "n_iterations": ParamSpec(50,int,min_value=1,max_value=300,policy_visible=False),
+    "weighted_gs": ParamSpec(True,bool,policy_visible=False),
     "backend": ParamSpec(
         default_backend(),str,choices=available_backends(),
         tooltip="Computation backend. GPU is offered only when CUDA/CuPy passed the startup probe.",
+        policy_visible=False,
     ),
     "phase_fixing": ParamSpec(
-        True,bool,display_level=ParamDisplayLevel.ADVANCED),
+        True,bool,display_level=ParamDisplayLevel.ADVANCED,policy_visible=False),
     "phase_fixing_value": ParamSpec(
-        30,int,display_level=ParamDisplayLevel.ADVANCED),
+        30,int,display_level=ParamDisplayLevel.ADVANCED,policy_visible=False),
     "quad_phase": ParamSpec(
-        False,bool,display_level=ParamDisplayLevel.ADVANCED),
+        False,bool,display_level=ParamDisplayLevel.ADVANCED,policy_visible=False),
     "quad_phase_coeff": ParamSpec(
-        0.004,float,display_level=ParamDisplayLevel.ADVANCED),
+        0.004,float,display_level=ParamDisplayLevel.ADVANCED,policy_visible=False),
 }
 
 

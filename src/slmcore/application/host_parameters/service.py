@@ -25,6 +25,7 @@ class HostParameterConflictError(RuntimeError):
 class HostParameterOverride:
     section_key: str
     policy_key: str
+    restoration_key: str
     configuration_values: Mapping[ParamPath,Any]
     effective_values: Mapping[ParamPath,Any]
     source: str
@@ -83,9 +84,7 @@ class HostParameterService:
         return build_host_parameter_catalog(self._session.runtime.registries,runtime=runtime)
 
     def _resolver(self,section_key):
-        prefs = self._session.startup_preferences
-        from ...setup.host_control import HostControlPreferences
-        preference = HostControlPreferences() if prefs is None else prefs.host_control()
+        preference = self._session.parameter_policies.preferences
         return HostParameterPolicyResolver(self._catalog(section_key),preference)
 
     def catalog(self,section_key,*,include_unavailable=False):
@@ -123,14 +122,14 @@ class HostParameterService:
         entry = resolver.catalog.get(path)
         if not resolver.may_write(section_key,path):
             raise PermissionError(f"Host cannot write {path!r} in {section_key!r}")
-        members = resolver.catalog.policy_groups()[entry.policy_key]
-        if len(members) > 1:
+        if entry.spec.host_restore_group is not None:
             # The six lattice coordinates do not contain the separate lattice
             # lock state/soft period-FOV intent. Restoring just those values
-            # would be lossy; do not claim to support this transaction yet.
+            # would be lossy. Permission grouping alone (e.g. Zernike) does
+            # NOT imply such a coupled write.
             raise NotImplementedError(
-                f"Host writes to coupled group {entry.policy_key!r} require "
-                "atomic lock-intent restoration (not yet available)"
+                f"Host writes to coupled restoration group {entry.restoration_key!r} "
+                "require atomic lock-intent restoration (not yet available)"
             )
         return entry
 
@@ -153,7 +152,7 @@ class HostParameterService:
             entry = self._check_writable(section_key,path,resolver)
             entries[path] = entry
             previous[path] = self._session.runtime.get_section_parameter(section_key,path)
-            if (section_key,entry.policy_key) not in self._overrides:
+            if (section_key,entry.restoration_key) not in self._overrides:
                 saved_value = baseline.get_parameter(path)
                 if previous[path] != saved_value and not allow_unsaved_changes:
                     raise HostParameterConflictError(
@@ -185,7 +184,7 @@ class HostParameterService:
             for path in changes
         }
         for path,entry in entries.items():
-            token = (section_key,entry.policy_key)
+            token = (section_key,entry.restoration_key)
             saved_value = baseline.get_parameter(path)
             if final[path] == saved_value:
                 self._overrides.pop(token,None)
@@ -193,6 +192,7 @@ class HostParameterService:
                 self._overrides[token] = HostParameterOverride(
                     section_key=section_key,
                     policy_key=entry.policy_key,
+                    restoration_key=entry.restoration_key,
                     configuration_values={path:saved_value},
                     effective_values={path:final[path]},
                     source=source,
@@ -219,7 +219,7 @@ class HostParameterService:
             if not resolver.may_write(section_key,path):
                 raise PermissionError(f"Host cannot restore {path!r}")
             entry = resolver.catalog.get(path)
-            token = (section_key,entry.policy_key)
+            token = (section_key,entry.restoration_key)
             override = self._overrides.get(token)
             if override is None:
                 continue
@@ -262,7 +262,7 @@ class HostParameterService:
         for path in paths:
             entry = self._check_writable(section_key,path,resolver)
             changes[path] = baseline.get_parameter(path)
-            tokens.add((section_key,entry.policy_key))
+            tokens.add((section_key,entry.restoration_key))
         self._host_depth += 1
         try:
             update = self._session.apply_section_patch(section_key,changes)
@@ -308,7 +308,7 @@ class HostParameterService:
         for path in changed:
             entry = resolver.catalog.get(path)
             if entry is not None:
-                cleared = self._overrides.pop((section_key,entry.policy_key),None) is not None or cleared
+                cleared = self._overrides.pop((section_key,entry.restoration_key),None) is not None or cleared
         if cleared:
             self._emit_status(section_key,"manual_takeover",changed)
 

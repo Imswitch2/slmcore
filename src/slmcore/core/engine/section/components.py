@@ -32,7 +32,7 @@ class OpticsState(StaticGroupState):
 class CorrectionsState(StaticGroupState):
     GROUP_KEY: ClassVar[str] = "corrections"
 
-    active: bool = param_field(True,role=ParamRole.ACTIVE)
+    active: bool = param_field(True,role=ParamRole.ACTIVE,policy_visible=False)
     apply_correction_pattern: bool = param_field(True,host_exposable=True)
     apply_twopi_value: bool = param_field(True,host_exposable=True)
 
@@ -42,13 +42,14 @@ _PATTERN_ACTIVE_SPEC = ParamSpec(
     ptype=bool,
     editor=EditorKind.CHECK_BOX,
     role=ParamRole.ACTIVE,
+    policy_visible=False,
 )
 
 @dataclass
 class PatternsState(DynamicGroupState[ItemState]):
     GROUP_KEY: ClassVar[str] = "patterns"
 
-    active: bool = param_field(True,role=ParamRole.ACTIVE)
+    active: bool = param_field(True,role=ParamRole.ACTIVE,policy_visible=False)
     _registry: Mapping[str, PatternRegistration] = runtime_field(default_factory=dict)
 
     def _create_item(self, key: str) -> ItemState:
@@ -66,7 +67,7 @@ class PatternsState(DynamicGroupState[ItemState]):
 class AberrationsState(DynamicGroupState[ItemState]):
     GROUP_KEY: ClassVar[str] = "aberrations"
 
-    active: bool = param_field(True,role=ParamRole.ACTIVE)
+    active: bool = param_field(True,role=ParamRole.ACTIVE,policy_visible=False)
     _registry: Mapping[str, AberrationRegistration] = runtime_field(default_factory=dict)
 
     def _create_item(self, key: str) -> ItemState:
@@ -81,7 +82,7 @@ class CGHState(DynamicGroupState[CGHTargetState]):
     GROUP_KEY: ClassVar[str] = "cgh"
     SELECTED_TARGET_KEY: ClassVar[str] = "selected_target"
 
-    active: bool = param_field(False,role=ParamRole.ACTIVE)
+    active: bool = param_field(False,role=ParamRole.ACTIVE,policy_visible=False)
     selected_target: str | None = param_field(
         None,
         allow_none=True,

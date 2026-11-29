@@ -13,6 +13,7 @@ from .mapping_store import MappingStore
 from .observation_plane_store import ObservationPlaneStore
 from .observation_registration_store import ObservationRegistrationStore
 from .position_reference_store import PositionReferenceStore
+from .parameter_policy_store import ParameterPolicyStore
 
 
 class SLMWorkspace:
@@ -60,6 +61,13 @@ class SLMWorkspace:
         self._observation_registration_store: ObservationRegistrationStore | None = None
         self._position_reference_store: PositionReferenceStore | None = None
         self._mapping_store: MappingStore | None = None
+        self._parameter_policy_store: ParameterPolicyStore | None = None
+
+    @property
+    def parameter_policy_store(self) -> ParameterPolicyStore:
+        if self._parameter_policy_store is None:
+            self._parameter_policy_store = ParameterPolicyStore(self.root)
+        return self._parameter_policy_store
 
     @property
     def calibration_store(self) -> SLMCalibrationStore:

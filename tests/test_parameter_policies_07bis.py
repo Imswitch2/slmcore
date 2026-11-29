@@ -19,12 +19,12 @@ def test_access_and_category_are_independent_even_when_access_was_saved():
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     assert not catalog.get(LINEAR_ACTIVE).spec.host_exposable
     policy = HostParameterPolicy("write", "protected")  # legacy or external preference
-    prefs = HostControlPreferences(defaults={catalog.get(LINEAR_ACTIVE).policy_key:policy})
+    prefs = HostControlPreferences(policies={catalog.get(LINEAR_ACTIVE).policy_key:policy})
     resolver = HostParameterPolicyResolver(catalog, prefs)
-    assert resolver.effective("section_0", LINEAR_ACTIVE).category.value == "protected"
+    assert resolver.effective("section_0", LINEAR_ACTIVE).category.value == "normal"
     assert not resolver.may_read("section_0", LINEAR_ACTIVE)
     assert not resolver.may_write("section_0", LINEAR_ACTIVE)
-    assert catalog.get(LINEAR_ACTIVE).policy_key in catalog.policy_groups()
+    assert catalog.get(LINEAR_ACTIVE).policy_key not in catalog.policy_groups()
 
 
 def test_builtin_pattern_parameters_are_eligible_but_default_deny():
@@ -49,7 +49,7 @@ def test_semantic_labels_and_section_titles_and_protection(tmp_path):
     live.sections[section].state.set_parameter(LINEAR_X, 30)
     live.sections[section].state.set_parameter(PUPIL, 10)
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    prefs = HostControlPreferences(defaults={
+    prefs = HostControlPreferences(policies={
         catalog.get(PUPIL).policy_key:HostParameterPolicy("none","protected"),
         catalog.get(LINEAR_X).policy_key:HostParameterPolicy("none","alignment"),
     })
@@ -64,35 +64,35 @@ def test_semantic_labels_and_section_titles_and_protection(tmp_path):
     assert all("/items/" not in c.label and "_px" not in c.label for c in report.changes)
 
 
-def test_non_host_exposable_ordinary_parameter_still_gets_protected_review(tmp_path):
+def test_hidden_pattern_active_is_not_a_policy_edit_but_still_in_review(tmp_path):
     session, section, _ = _session(tmp_path)
     saved = session.runtime.create_config()
     live = session.runtime.create_config()
     live.sections[section].state.set_parameter(LINEAR_ACTIVE, True)
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    prefs = HostControlPreferences(defaults={
+    prefs = HostControlPreferences(policies={
         catalog.get(LINEAR_ACTIVE).policy_key:HostParameterPolicy("none","protected"),
     })
     report = build_configuration_change_report(saved,live,preferences=prefs)
     change = next(c for c in report.changes if c.path == LINEAR_ACTIVE)
-    assert change.category == "protected"
-    assert change.can_restore  # Manual save review (not a host command).
+    assert change.category == "normal"
+    assert not change.can_restore  # Hidden switches default to normal.
     assert change.host_source is None
 
 
 def test_manual_protected_restore_does_not_require_host_access(tmp_path):
     session, section, preferences = _session(tmp_path)
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    preferences.set_host_control_default(
-        catalog.get(LINEAR_ACTIVE).policy_key,
+    preferences.set_policy(
+        catalog.get(PUPIL).policy_key,
         HostParameterPolicy("none", "protected"), catalog=catalog,
     )
     session.save_config("baseline")
-    session.apply_section_patch(section, {LINEAR_ACTIVE: True})
+    session.apply_section_patch(section, {PUPIL: 10})
     report = session.configuration_change_report()
-    change = next(change for change in report.changes if change.path == LINEAR_ACTIVE)
+    change = next(change for change in report.changes if change.path == PUPIL)
     assert change.category == "protected" and change.can_restore
-    assert not catalog.get(LINEAR_ACTIVE).spec.host_exposable
-    session.restore_manual_protected(section, LINEAR_ACTIVE)
-    assert not session.runtime.get_section_parameter(section, LINEAR_ACTIVE)
+    assert not session.host_parameters._resolver(section).may_write(section,PUPIL)
+    session.restore_manual_protected(section, PUPIL)
+    assert session.runtime.get_section_parameter(section, PUPIL) == 0
     assert not session.configuration_change_report().dirty

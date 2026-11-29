@@ -16,6 +16,7 @@ from .position_reference_store import (
     PositionReferenceLifetime,PositionReferenceRecord,PositionReferenceStore,
 )
 from .workspace import SLMWorkspace
+from .parameter_policy_store import ParameterPolicyStore
 
 __all__ = [
     "CONFIG_GROUP_NAME",
@@ -36,4 +37,5 @@ __all__ = [
     "PositionReferenceRecord",
     "PositionReferenceStore",
     "SLMWorkspace",
+    "ParameterPolicyStore",
 ]

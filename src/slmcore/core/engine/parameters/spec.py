@@ -197,6 +197,8 @@ def param_field(
     links: Iterable[ParamLink] = (),
     host_exposable: bool = False,
     host_group: str | None = None,
+    host_restore_group: str | None = None,
+    policy_visible: bool = True,
 ):
     """Declare a fixed typed parameter on a dataclass state."""
     options = {
@@ -221,6 +223,8 @@ def param_field(
         "links":tuple(links),
         "host_exposable":host_exposable,
         "host_group":host_group,
+        "host_restore_group":host_restore_group,
+        "policy_visible":policy_visible,
     }
     return field(default=default,metadata={PARAM_OPTIONS_KEY:options})
 
@@ -339,6 +343,12 @@ class ParamSpec:
     # Developer opt-in for the future host API; user permissions are separate.
     host_exposable: bool = False
     host_group: str | None = None
+    # Independent of permission groups: only genuinely coupled updates need
+    # atomic restoration. Zernike coefficients, for example, share a policy
+    # but must retain independent override records.
+    host_restore_group: str | None = None
+    # Policy UI visibility is separate from host technical eligibility.
+    policy_visible: bool = True
 
     def __post_init__(self) -> None:
         if self.converter is not None:
@@ -401,6 +411,8 @@ class ParamSpec:
                 raise TypeError(
                     "ParamSpec links must contain ParamLink instances"
                 )
+        if not isinstance(self.policy_visible,bool):
+            raise TypeError("policy_visible must be a boolean")
         if not isinstance(self.host_exposable,bool):
             raise TypeError("host_exposable must be a boolean")
         if self.host_group is not None:
@@ -409,6 +421,12 @@ class ParamSpec:
             if not self.host_exposable:
                 raise ValueError("host_group requires host_exposable=True")
             object.__setattr__(self,"host_group",self.host_group.strip())
+        if self.host_restore_group is not None:
+            if not isinstance(self.host_restore_group,str) or not self.host_restore_group.strip():
+                raise ValueError("host_restore_group must be a non-empty string")
+            if not self.host_exposable:
+                raise ValueError("host_restore_group requires host_exposable=True")
+            object.__setattr__(self,"host_restore_group",self.host_restore_group.strip())
 
         # validate layout
         if self.layout_group is not None:

@@ -76,14 +76,8 @@ class SectionSettingsManager(QtCore.QObject):
                 if self.controller.startup_preferences is not None else True
             ),
             focused_editing=self._focused_editing_preferences(),
-            host_catalog=(
-                build_host_parameter_catalog(self.controller.runtime.registries)
-                if self.controller.startup_preferences is not None else None
-            ),
-            host_control=(
-                self.controller.startup_preferences.host_control()
-                if self.controller.startup_preferences is not None else None
-            ),
+            host_catalog=build_host_parameter_catalog(self.controller.runtime.registries),
+            host_control=self.controller._application_session.parameter_policies.preferences,
             host_name=self.controller.host_services.host_name,
             initial_section_key=self.section_host.current_section_key(),
             title="%s settings" % self.controller.display_name,
@@ -106,13 +100,10 @@ class SectionSettingsManager(QtCore.QObject):
 
         if changes.host_control is not None:
             try:
-                prefs = self.controller.startup_preferences
-                prefs.set_host_control(
+                self.controller._application_session.parameter_policies.set(
                     changes.host_control,
                     catalog=build_host_parameter_catalog(self.controller.runtime.registries),
-                    section_keys=self.controller.runtime.section_keys,
                 )
-                self.controller._application_session.host_parameters.policy_changed()
             except Exception as error:
                 self.controller._emit_exception("SLM Host Control setting failed",error)
 

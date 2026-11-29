@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from ..workspace.observation_registration_store import ObservationRegistrationStore
     from ..workspace.mapping_store import MappingStore
     from .startup_preferences import StartupPreferencesState
+    from ..workspace.parameter_policy_store import ParameterPolicyStore
 
 
 def _noop(*_args,**_kwargs) -> None:
@@ -124,6 +125,7 @@ class SLMSession:
         observation_registration_store: ObservationRegistrationStore | None=None,
         observation_plane_store: ObservationPlaneStore | None=None,
         startup_preferences: StartupPreferencesState | None=None,
+        parameter_policy_store: ParameterPolicyStore | None=None,
         display_name: str="",
         apply_startup_calibration_defaults: bool=False,
     ) -> None:
@@ -132,6 +134,8 @@ class SLMSession:
         self.runtime = runtime
         self.host_services = host_services or SLMHostServices()
         self.startup_preferences = startup_preferences
+        from ..workspace.parameter_policy_store import ParameterPolicyStore
+        self.parameter_policies = parameter_policy_store or ParameterPolicyStore()
         self.display_name = str(display_name or runtime.identity.key)
         self._section_layout = (
             SLMSectionLayoutService(runtime_factory=runtime_factory)
@@ -157,6 +161,7 @@ class SLMSession:
         self._last_upload_error: Exception | None = None
         self._config_fov_restore_active = False
         self.host_parameters = HostParameterService(self)
+        self.parameter_policies.subscribe(self.host_parameters.policy_changed)
 
         self.observation_planes = ObservationPlaneService(observation_plane_store)
         self.mappings = MappingService(
@@ -472,10 +477,7 @@ class SLMSession:
             item for section in self.runtime.section_keys
             for item in self.host_parameters.local_overrides(section)
         )
-        preferences = (
-            None if self.startup_preferences is None
-            else self.startup_preferences.host_control()
-        )
+        preferences = self.parameter_policies.preferences
         return self._require_configuration().review_config(
             target, self._create_application_config(),
             overrides=overrides, preferences=preferences,
@@ -1330,6 +1332,7 @@ class SLMSession:
     def dispose(self) -> None:
         if self._disposed:
             return
+        self.parameter_policies.unsubscribe(self.host_parameters.policy_changed)
         self.feedback.dispose()
         self.fov_mapping_runtime.dispose()
         self.calibration.dispose()

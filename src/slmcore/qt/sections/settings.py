@@ -93,10 +93,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         self._host_initial = (
             None if host_catalog is None else HostControlPreferences.from_value(host_control)
         )
-        self._host_defaults = (
-            {} if self._host_initial is None else dict(self._host_initial.defaults)
-        )
-        self._host_section_editors: dict[str,HostControlPolicyEditor] = {}
         self._host_default_editor: HostControlPolicyEditor | None = None
         self._presentation_controls: dict[str, QtWidgets.QCheckBox] = {}
         self._layout_customizable = bool(section_layout_customizable)
@@ -140,6 +136,18 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             note = QtWidgets.QLabel("No widget interaction settings are available.")
             widget_layout.addWidget(note)
         widget_layout.addWidget(self._create_config_safety_group())
+        if self._host_catalog is not None:
+            host_box = QtWidgets.QGroupBox("Parameter Policies")
+            host_layout = QtWidgets.QVBoxLayout(host_box)
+            host_layout.setContentsMargins(8,8,8,8)
+            self._host_default_editor = HostControlPolicyEditor(
+                catalog=self._host_catalog,
+                policies=self._host_initial.policies,
+                host_name=self._host_name,parent=host_box,
+            )
+            self._host_default_editor.setMinimumHeight(280)
+            host_layout.addWidget(self._host_default_editor)
+            widget_layout.addWidget(host_box,1)
         widget_layout.addStretch(1)
         self.settings_tabs.addTab(widget_page,"Widget Settings")
 
@@ -156,20 +164,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         if self._display_mode_initial is not None:
             slm_layout.addWidget(self._create_display_group())
         slm_layout.addWidget(self._create_layout_group())
-        if self._host_catalog is not None:
-            host_box = QtWidgets.QGroupBox("Parameter Policies — SLM-wide settings")
-            host_layout = QtWidgets.QVBoxLayout(host_box)
-            host_layout.setContentsMargins(8,8,8,8)
-            self._host_default_editor = HostControlPolicyEditor(
-                catalog=self._host_catalog,policies=self._host_defaults,
-                host_name=self._host_name,parent=host_box,
-            )
-            self._host_default_editor.setMinimumHeight(260)
-            self._host_default_editor.sigPoliciesChanged.connect(
-                self._on_host_defaults_changed,
-            )
-            host_layout.addWidget(self._host_default_editor)
-            slm_layout.addWidget(host_box,1)
         slm_layout.addStretch(1)
         self._slm_scroll.setWidget(slm_content)
         self.settings_tabs.addTab(self._slm_scroll,"SLM Settings")
@@ -179,7 +173,7 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         section_layout.setContentsMargins(8,8,8,8)
         section_layout.setSpacing(8)
         description = QtWidgets.QLabel(
-            "Configure each section's Structure, Focused View and Parameter Policies."
+            "Configure each section's Structure and Focused View."
         )
         description.setWordWrap(True)
         section_layout.addWidget(description)
@@ -236,18 +230,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
             focused_scroll.setWidget(focused_editor)
             focused_layout.addWidget(focused_scroll,1)
             settings_tabs.addTab(focused_page,"Focused View")
-            if self._host_catalog is not None:
-                active_target = snapshot.state.cgh.selected_target
-                host_editor = HostControlPolicyEditor(
-                    catalog=self._host_catalog,
-                    policies=self._host_initial.sections.get(section_key,{}),
-                    inherited=self._host_defaults,
-                    active_targets=(active_target,) if snapshot.state.cgh.enabled else (),
-                    host_name=self._host_name,parent=settings_tabs,
-                )
-                self._host_section_editors[section_key] = host_editor
-                settings_tabs.addTab(host_editor,"Parameter Policies")
-
             page_layout.addWidget(settings_tabs,1)
             self.section_tabs.addTab(
                 page,self._section_titles[section_key],
@@ -274,10 +256,6 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         layout = QtWidgets.QFormLayout(box)
         layout.setContentsMargins(10,8,10,8)
         layout.setSpacing(6)
-
-        note = QtWidgets.QLabel("Applies to all SLMs")
-        note.setStyleSheet("color: #666;")
-        layout.addRow(note)
 
         settings = self._interaction_settings_initial
         labels = (
@@ -630,31 +608,17 @@ class SLMSectionsSettingsDialog(QtWidgets.QDialog):
         keys = self._layout_initial_signature.section_keys
         return None if not keys else keys[-1]
 
-    def _on_host_defaults_changed(self) -> None:
-        """Show effective SLM policy changes in all non-customized section rows."""
-        if self._host_default_editor is None:
-            return
-        self._host_defaults = self._host_default_editor.policies()
-        for section_editor in self._host_section_editors.values():
-            section_editor.set_inherited(self._host_defaults)
-
     def changed_host_control(self) -> HostControlPreferences | None:
-        if self._host_initial is None:
+        if self._host_initial is None or self._host_default_editor is None:
             return None
-        # Preserve unknown plugin entries on round-trip. They remain deny-only
-        # until a matching developer-supported catalog entry exists.
+        # Preserve opaque saved plugin policies, but do not permit edits to
+        # unknown keys through this settings dialog.
         known = self._host_catalog.policy_groups()
-        defaults = {key:value for key,value in self._host_initial.defaults.items()
+        policies = {key:value for key,value in self._host_initial.policies.items()
                     if key not in known}
-        defaults.update(self._host_defaults)
-        sections = {
-            section:{key:value for key,value in policies.items() if key not in known}
-            for section,policies in self._host_initial.sections.items()
-        }
-        for section,editor in self._host_section_editors.items():
-            sections.setdefault(section,{}).update(editor.policies())
-        settings = HostControlPreferences(defaults=defaults,sections=sections)
-        return None if settings == self._host_initial else settings
+        policies.update(self._host_default_editor.policies())
+        value = HostControlPreferences(policies=policies)
+        return None if value == self._host_initial else value
 
     def changed_topologies(
         self,

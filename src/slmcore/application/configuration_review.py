@@ -134,7 +134,7 @@ def build_configuration_change_report(
         can_restore = False
         if catalog and canonical is not None:
             entry = catalog.get(canonical)
-            if entry is not None:
+            if entry is not None and entry.spec.policy_visible and not entry.spec.hidden:
                 category = prefs.policy(section, entry.policy_key).category.value
                 can_restore = (
                     category == HostChangeCategory.PROTECTED.value

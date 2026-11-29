@@ -27,11 +27,12 @@ _logger = logging.getLogger(__name__)
 
 
 DIRECT_SUMMATION_PARAMS = {
-    "n_iterations": ParamSpec(50,int,min_value=1,max_value=300),
-    "weighted_gs": ParamSpec(True,bool),
+    "n_iterations": ParamSpec(50,int,min_value=1,max_value=300,policy_visible=False),
+    "weighted_gs": ParamSpec(True,bool,policy_visible=False),
     "backend": ParamSpec(
         default_backend(),str,choices=available_backends(),
         tooltip="Computation backend. GPU is offered only when CUDA/CuPy passed the startup probe.",
+        policy_visible=False,
     ),
 }
 

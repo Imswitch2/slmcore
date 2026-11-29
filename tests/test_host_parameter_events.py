@@ -36,7 +36,7 @@ def test_local_marker_snapshot_is_not_hidden_by_revoke(tmp_path):
     from slmcore.setup import HostParameterPolicy
     from slmcore.application.host_parameters import build_host_parameter_catalog
     catalog=build_host_parameter_catalog(session.runtime.registries)
-    prefs.set_host_control_default(catalog.get(FOCAL).policy_key,
+    prefs.set_policy(catalog.get(FOCAL).policy_key,
                                    HostParameterPolicy("none","protected"),catalog=catalog)
     assert session.host_parameters.overrides(section) == ()
     assert len(session.host_parameters.local_overrides(section)) == 1

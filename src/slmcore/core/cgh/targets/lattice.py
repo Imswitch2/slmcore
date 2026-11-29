@@ -40,7 +40,7 @@ _FOV_DECIMALS_BY_UNIT = {
 
 
 BASE_LATTICE_PARAMS = {
-    "square":ParamSpec(False,bool,label="Square"),
+    "square":ParamSpec(False,bool,label="Square",host_exposable=True),
     "square_unit":ParamSpec(
         SLM_UNIT,
         str,
@@ -55,6 +55,7 @@ BASE_LATTICE_PARAMS = {
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "Period X (um)",
         host_exposable=True,host_group="lattice_geometry",
+        host_restore_group="lattice_geometry",
         layout_group="period",
         links=ParamLink(
             target="period_y_px",
@@ -70,6 +71,7 @@ BASE_LATTICE_PARAMS = {
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "Period Y (um)",
         host_exposable=True,host_group="lattice_geometry",
+        host_restore_group="lattice_geometry",
         layout_group="period"
     ),
     "fov_x_px":ParamSpec(
@@ -80,6 +82,7 @@ BASE_LATTICE_PARAMS = {
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "FOV X (um)",
         host_exposable=True,host_group="lattice_geometry",
+        host_restore_group="lattice_geometry",
         layout_group="fov",
         links=ParamLink(
             target="fov_y_px",
@@ -95,17 +98,20 @@ BASE_LATTICE_PARAMS = {
         editor=EditorKind.DOUBLE_SPIN_BOX,
         converted_label = "FOV Y (um)",
         host_exposable=True,host_group="lattice_geometry",
+        host_restore_group="lattice_geometry",
         layout_group="fov"
     ),
     "n_foci_x":ParamSpec(
         31,int,min_value=1,step=1,editor=EditorKind.SPIN_BOX,
         host_exposable=True,host_group="lattice_geometry",
+        host_restore_group="lattice_geometry",
         layout_group="n_foci",
         links=ParamLink(target="n_foci_y",enabled_by="square")
     ),
     "n_foci_y":ParamSpec(
         31,int,min_value=1,step=1,editor=EditorKind.SPIN_BOX,
         host_exposable=True,host_group="lattice_geometry",
+        host_restore_group="lattice_geometry",
         layout_group="n_foci"
     ),
 }
@@ -234,17 +240,21 @@ LATTICE_MODIFIER_PARAMS = {
     "rotation_deg":ParamSpec(
         0.0,float,step=0.1,decimals=2,
         editor=EditorKind.DOUBLE_SPIN_BOX,
+        host_exposable=True,
     ),
     "skew_deg":ParamSpec(
         0.0,float,step=0.1,decimals=2,
         editor=EditorKind.DOUBLE_SPIN_BOX,
+        host_exposable=True,
     ),
     "stagger":ParamSpec(
         0.0,float,min_value=-1.0,max_value=1.0,step=0.05,decimals=2,
         editor=EditorKind.DOUBLE_SPIN_BOX,
+        host_exposable=True,
     ),
     "stagger_axis":ParamSpec(
         "x",str,choices=("x","y"),label="Stagger axis",
+        host_exposable=True,
         tooltip=(
             "X: alternate Y rows shift along X. "
             "Y: alternate X columns shift along Y."

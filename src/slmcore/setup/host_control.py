@@ -67,44 +67,33 @@ def _policies(value: Mapping[str,Any],label: str) -> Mapping[str,HostParameterPo
 
 @dataclass(frozen=True)
 class HostControlPreferences:
-    """SLM-wide policy defaults and per-section policy-record overrides.
+    """One workspace-wide policy record, shared by every SLM and section.
 
-    One policy key identifies either a single parameter or a complete linked
-    group; group members cannot be assigned diverging permissions.
+    Sparse storage: absent keys mean ``none`` host access and ``normal``
+    change classification. Groups are identified by their canonical registry
+    key, never by a section or physical SLM identifier.
     """
-    defaults: Mapping[str,HostParameterPolicy] = field(default_factory=dict)
-    sections: Mapping[str,Mapping[str,HostParameterPolicy]] = field(default_factory=dict)
+
+    policies: Mapping[str,HostParameterPolicy] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        defaults = _policies(self.defaults,"host_control.defaults")
-        if not isinstance(self.sections,Mapping):
-            raise TypeError("host_control.sections must be a mapping")
-        sections = {}
-        for name,policies in self.sections.items():
-            if not isinstance(name,str) or not name.strip():
-                raise ValueError("host_control.sections keys must be non-empty strings")
-            key = name.strip()
-            if key in sections:
-                raise ValueError(f"Duplicate host_control section {key!r}")
-            section_policies = _policies(policies,f"host_control.sections.{key}")
-            if section_policies:
-                sections[key] = section_policies
-        object.__setattr__(self,"defaults",defaults)
-        object.__setattr__(self,"sections",MappingProxyType(sections))
+        values = _policies(self.policies,"parameter_policies")
+        object.__setattr__(self,"policies",MappingProxyType({
+            key:value for key,value in values.items()
+            if value != HostParameterPolicy()
+        }))
 
     def policy(self,section_key: str,policy_key: str) -> HostParameterPolicy:
-        return self.sections.get(section_key,{}).get(
-            policy_key,self.defaults.get(policy_key,HostParameterPolicy()),
-        )
+        """Look up a global policy; section_key is deliberately not consulted.
+
+        The unchanged call shape keeps existing runtime/review query code small.
+        """
+        return self.policies.get(policy_key,HostParameterPolicy())
 
     def to_dict(self) -> dict[str,Any]:
-        return {
-            "defaults":{key:value.to_dict() for key,value in self.defaults.items()},
-            "sections":{
-                section:{key:policy.to_dict() for key,policy in values.items()}
-                for section,values in self.sections.items()
-            },
-        }
+        return {"policies":{
+            key:policy.to_dict() for key,policy in sorted(self.policies.items())
+        }}
 
     @classmethod
     def from_value(cls,value: Any) -> "HostControlPreferences":
@@ -113,11 +102,8 @@ class HostControlPreferences:
         if value is None:
             return cls()
         if not isinstance(value,Mapping):
-            raise TypeError("startup_preferences.host_control must be a mapping")
-        unknown = set(value) - {"defaults","sections"}
+            raise TypeError("parameter policies must be a mapping")
+        unknown = set(value) - {"policies"}
         if unknown:
-            raise ValueError(f"Unknown host_control field(s): {sorted(unknown)}")
-        return cls(
-            defaults=value.get("defaults",{}),
-            sections=value.get("sections",{}),
-        )
+            raise ValueError(f"Unknown parameter policy field(s): {sorted(unknown)}")
+        return cls(policies=value.get("policies",{}))

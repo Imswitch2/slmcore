@@ -270,16 +270,18 @@ def test_host_control_uses_optional_host_name_to_explain_permissions():
     )
     try:
         slm_editor = dialog._host_default_editor
-        section_editor = dialog._host_section_editors["sec_0"]
         assert "ImSwitch can read or change" in slm_editor.description_label.text()
-        assert "ImSwitch access" not in section_editor.description_label.text() and "ImSwitch" in section_editor.description_label.text()
+        assert "every SLM and section" in slm_editor.description_label.text()
         assert slm_editor.tree.headerItem().text(1) == "ImSwitch access"
+        assert slm_editor.tree.columnCount() == 3
         assert any(
-            box.title() == "Parameter Policies — SLM-wide settings"
+            box.title() == "Parameter Policies"
             for box in dialog.findChildren(QtWidgets.QGroupBox)
         )
         section_tab = dialog.section_tabs.widget(0).findChild(QtWidgets.QTabWidget)
-        assert section_tab.tabText(2) == "Parameter Policies"
+        assert [section_tab.tabText(i) for i in range(section_tab.count())] == [
+            "Structure", "Focused View",
+        ]
     finally:
         dialog.deleteLater()
 
@@ -294,107 +296,97 @@ def test_host_control_uses_optional_host_name_to_explain_permissions():
         generic.deleteLater()
 
 
-def test_host_control_settings_use_slm_settings_and_customize_per_section():
+def test_parameter_policies_are_one_global_widget_settings_editor():
     _app()
     from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
     from slmcore.application.host_parameters import build_host_parameter_catalog
     from slmcore.setup import HostControlPreferences, HostParameterPolicy
+    from slmcore.qt.sections.host_control import HostControlPolicyEditor
 
-    runtime = _runtime()
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     focal = catalog.get(("patterns","lens_phase","params","focal_mm"))
-    group = catalog.get(("cgh","multi_foci","params","period_x_px"))
-    prefs = HostControlPreferences(defaults={
+    prefs = HostControlPreferences(policies={
         focal.policy_key:HostParameterPolicy("read","protected"),
     })
     dialog = SLMSectionsSettingsDialog(
-        section_snapshots=runtime.get_section_snapshots(),
+        section_snapshots=_runtime().get_section_snapshots(),
         host_catalog=catalog,host_control=prefs,initial_section_key="sec_1",
     )
     try:
         assert dialog.settings_tabs.currentIndex() == 2
         assert dialog.section_tabs.currentIndex() == 1
-        assert dialog._host_default_editor is not None
-        assert dialog.settings_tabs.widget(1).isAncestorOf(dialog._host_default_editor)
-        assert len(dialog.findChildren(type(dialog._host_default_editor))) == 3
-
-        editor = dialog._host_section_editors["sec_1"]
-        assert len(editor._rows) > 30  # complete ParamSpec catalog, with one row per linked group
-        assert group.policy_key in editor._rows
-        access, category = editor._rows[focal.policy_key]
-        scope_button = editor._scope_buttons[focal.policy_key]
-        assert access.currentData() == "read"  # effective SLM setting shown
-        assert category.currentData() == "protected"
-        assert not access.isEnabled() and not category.isEnabled()
-        assert scope_button.text() == "Customize"
-
-        # Changing the SLM-wide policy updates both sections immediately.
-        defaults_access, defaults_category = dialog._host_default_editor._rows[focal.policy_key]
-        defaults_access.setCurrentIndex(defaults_access.findData("write"))
-        assert access.currentData() == "write"
-        assert dialog._host_section_editors["sec_0"]._rows[focal.policy_key][0].currentData() == "write"
-
-        # Section-specific customization is explicit and independent.
-        scope_button.click()
-        assert scope_button.text() == "Use SLM settings"
-        assert access.isEnabled() and category.isEnabled()
-        access.setCurrentIndex(access.findData("read"))
-        category.setCurrentIndex(category.findData("alignment"))
-        defaults_category.setCurrentIndex(defaults_category.findData("normal"))
+        assert len(dialog.findChildren(HostControlPolicyEditor)) == 1
+        assert dialog.settings_tabs.widget(0).isAncestorOf(dialog._host_default_editor)
+        assert not dialog.settings_tabs.widget(1).isAncestorOf(dialog._host_default_editor)
+        editor = dialog._host_default_editor
+        access,category = editor._rows[focal.policy_key]
         assert access.currentData() == "read"
-        assert category.currentData() == "alignment"
-        changes = dialog.changes()
-        assert changes.host_control.policy("sec_1",focal.policy_key) == HostParameterPolicy("read","alignment")
-        assert changes.host_control.policy("sec_0",focal.policy_key) == HostParameterPolicy("write","normal")
-
-        # A linked lattice policy is still one row, without unsafe writes.
-        group_access, _ = editor._rows[group.policy_key]
-        assert not group_access.model().item(group_access.findData("write")).isEnabled()
-
-        # Revert customization without touching other section policies.
-        scope_button.click()
-        assert not access.isEnabled()
-        assert scope_button.text() == "Customize"
-        assert access.currentData() == "write"
-        assert category.currentData() == "normal"
-        changes = dialog.changes()
-        assert changes.host_control.sections.get("sec_1",{}).get(focal.policy_key) is None
+        assert category.currentData() == "protected"
+        access.setCurrentIndex(access.findData("write"))
+        updated = dialog.changed_host_control()
+        assert updated.policy("sec_0",focal.policy_key) == updated.policy("sec_1",focal.policy_key)
+        assert updated.policy("sec_0",focal.policy_key).access.value == "write"
     finally:
         dialog.deleteLater()
 
 
-def test_host_control_existing_section_customization_and_unknown_policy_survive_round_trip():
+def test_parameter_policies_keep_unknown_keys_unchanged():
     _app()
     from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
     from slmcore.application.host_parameters import build_host_parameter_catalog
-    from slmcore.setup import HostControlPreferences, HostParameterPolicy
+    from slmcore.setup import HostControlPreferences,HostParameterPolicy
 
-    runtime = _runtime()
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     focal = catalog.get(("patterns","lens_phase","params","focal_mm"))
-    prefs = HostControlPreferences(
-        defaults={focal.policy_key:HostParameterPolicy("read","protected"),
-                  "plugin:unknown":HostParameterPolicy("none","normal")},
-        sections={"sec_1":{focal.policy_key:HostParameterPolicy("write","alignment"),
-                           "plugin:unknown":HostParameterPolicy("read","normal")}},
-    )
+    prefs = HostControlPreferences(policies={
+        focal.policy_key:HostParameterPolicy("read","protected"),
+        "plugin:unknown":HostParameterPolicy("write","normal"),
+    })
     dialog = SLMSectionsSettingsDialog(
-        section_snapshots=runtime.get_section_snapshots(),
-        host_catalog=catalog,host_control=prefs,
+        section_snapshots=_runtime().get_section_snapshots(),host_catalog=catalog,
+        host_control=prefs,
     )
     try:
-        editor = dialog._host_section_editors["sec_1"]
-        access, category = editor._rows[focal.policy_key]
-        assert access.isEnabled() and category.isEnabled()
-        assert access.currentData() == "write"
-        assert category.currentData() == "alignment"
-        assert editor._scope_buttons[focal.policy_key].text() == "Use SLM settings"
         assert dialog.changed_host_control() is None
-        # Explicitly returning to SLM-wide settings removes only known override.
-        editor._scope_buttons[focal.policy_key].click()
-        updated = dialog.changed_host_control()
-        assert updated.sections["sec_1"]["plugin:unknown"] == HostParameterPolicy("read","normal")
-        assert focal.policy_key not in updated.sections["sec_1"]
-        assert updated.defaults["plugin:unknown"] == HostParameterPolicy("none","normal")
+        access,_ = dialog._host_default_editor._rows[focal.policy_key]
+        access.setCurrentIndex(access.findData("write"))
+        changed = dialog.changed_host_control()
+        assert changed.policies["plugin:unknown"] == HostParameterPolicy("write","normal")
+    finally:
+        dialog.deleteLater()
+
+
+def test_global_parameter_editor_allows_zernike_writes_but_not_lattice_writes():
+    _app()
+    from slmcore.qt.sections.settings import SLMSectionsSettingsDialog
+    from slmcore.application.host_parameters import build_host_parameter_catalog
+    from slmcore.qt.sections.host_control import HostControlPolicyEditor
+    from slmcore.setup import HostParameterPolicy
+
+    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
+    zernike = catalog.get(("aberrations","zernike","params","defocus"))
+    lattice = catalog.get(("cgh","multi_foci","params","period_x_px"))
+    dialog = SLMSectionsSettingsDialog(
+        section_snapshots=_runtime().get_section_snapshots(),
+        host_catalog=catalog,
+    )
+    try:
+        editors = dialog.findChildren(HostControlPolicyEditor)
+        assert len(editors) == 1
+        editor = editors[0]
+        assert editor.tree.columnCount() == 3
+        assert editor.tree.headerItem().text(0) == "Parameter / group"
+        assert len(editor._rows) == len(catalog.policy_groups())
+        zernike_access, zernike_category = editor._rows[zernike.policy_key]
+        lattice_access, _ = editor._rows[lattice.policy_key]
+        zi = zernike_access.findData("write")
+        li = lattice_access.findData("write")
+        assert zernike_access.model().item(zi).isEnabled()
+        assert not lattice_access.model().item(li).isEnabled()
+        zernike_access.setCurrentIndex(zi)
+        zernike_category.setCurrentIndex(zernike_category.findData("protected"))
+        changed = dialog.changed_host_control()
+        assert changed.policy("sec_0",zernike.policy_key) == HostParameterPolicy("write","protected")
+        assert changed.policy("sec_1",zernike.policy_key) == HostParameterPolicy("write","protected")
     finally:
         dialog.deleteLater()

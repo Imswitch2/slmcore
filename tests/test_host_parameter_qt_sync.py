@@ -36,12 +36,15 @@ def _qtsession(tmp_path):
     factory = SLMRuntimeFactory(definition=definition,registries=DEFAULT_REGISTRIES)
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     prefs = StartupPreferencesState(SLMStartupPreferences(),lambda _:None)
-    prefs.set_host_control_default(
+    from slmcore.workspace import ParameterPolicyStore
+    policy_store = ParameterPolicyStore(tmp_path)
+    policy_store.set_policy(
         catalog.get(FOCAL).policy_key,
         HostParameterPolicy("write","protected"),catalog=catalog,
     )
     application = SLMSession(
         runtime=factory.create_default(),startup_preferences=prefs,
+        parameter_policy_store=policy_store,
         configuration_service=SLMConfigurationService(
             store=SLMWorkspace(tmp_path).config_store(definition.identity,DEFAULT_REGISTRIES),
             runtime_factory=factory,

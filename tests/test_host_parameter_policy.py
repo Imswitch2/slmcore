@@ -1,159 +1,115 @@
-from dataclasses import replace
+"""Workspace-global parameter policies, sparse JSON and default-deny safety."""
 import json
-
 import pytest
-
-from slmcore import DEFAULT_REGISTRIES,SLMStartupPreferences,save_slm_startup_preferences,SLMDefinition,SLMIdentity,SLMGeometry,SLMSectionsDefinition,SectionSplitLayout
+from slmcore import DEFAULT_REGISTRIES, SLMStartupPreferences
 from slmcore.application.host_parameters import build_host_parameter_catalog,HostParameterPolicyResolver
-from slmcore.application.startup_preferences import StartupPreferencesState
 from slmcore.core.engine.section import SLMSectionState,SLMSectionRuntime,SectionGeometry
 from slmcore.setup import HostControlPreferences,HostParameterPolicy,HostParameterAccess,HostChangeCategory
-
+from slmcore.workspace import SLMWorkspace,ParameterPolicyStore
 
 FOCAL = ("patterns","lens_phase","params","focal_mm")
-PERIOD_X = ("cgh","multi_foci","params","period_x_px")
-N_FOCI_Y = ("cgh","multi_foci","params","n_foci_y")
+PERIOD = ("cgh","multi_foci","params","period_x_px")
+COUNT = ("cgh","multi_foci","params","n_foci_y")
 
 
-def test_preference_roundtrip_and_inherited_group_policy():
+def test_one_global_group_policy_and_sparse_serialization():
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     focal = catalog.get(FOCAL).policy_key
-    lattice = catalog.get(PERIOD_X).policy_key
+    lattice = catalog.get(PERIOD).policy_key
     policy = HostParameterPolicy("write","protected")
-    prefs = HostControlPreferences(
-        defaults={focal:policy,lattice:HostParameterPolicy("read","protected")},
-        sections={"sec_1":{lattice:HostParameterPolicy("none","alignment")}},
-    )
-    restored = HostControlPreferences.from_value(prefs.to_dict())
-    assert restored == prefs
-    assert prefs.policy("sec_0",focal) == policy
-    assert prefs.policy("sec_0",lattice).access is HostParameterAccess.READ
-    assert prefs.policy("sec_1",lattice).access is HostParameterAccess.NONE
-    assert prefs.policy("sec_1",focal) == policy
-    assert catalog.get(N_FOCI_Y).policy_key == lattice
-    assert prefs.policy("sec_0",catalog.get(N_FOCI_Y).policy_key).access is HostParameterAccess.READ
-    assert policy.category is HostChangeCategory.PROTECTED
+    prefs = HostControlPreferences(policies={
+        focal:policy,lattice:HostParameterPolicy("read","alignment"),
+        "default":HostParameterPolicy(),
+    })
+    assert set(prefs.policies) == {focal,lattice}
+    assert prefs.policy("sec_0",focal) == prefs.policy("other_section",focal) == policy
+    assert catalog.get(COUNT).policy_key == lattice
+    assert prefs.policy("sec_4",lattice).category is HostChangeCategory.ALIGNMENT
+    assert HostControlPreferences.from_value(prefs.to_dict()) == prefs
 
 
-def test_default_deny_missing_or_unknown_and_no_permission_to_inactive():
+def test_default_deny_and_inactive_parameters():
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     focal = catalog.get(FOCAL)
-    stored_unknown = "param:plug_in/not_yet_installed/params/a"
-    prefs = HostControlPreferences(defaults={
-        focal.policy_key:HostParameterPolicy("write","protected"),
-        stored_unknown:HostParameterPolicy("write","alignment"),
-    })
+    prefs = HostControlPreferences(policies={focal.policy_key:HostParameterPolicy("write")})
     resolver = HostParameterPolicyResolver(catalog,prefs)
-    assert resolver.effective("sec_0",("unknown",)).access is HostParameterAccess.NONE
-    assert not resolver.may_read("sec_0",FOCAL)  # catalog without active runtime
-    assert not resolver.may_write("sec_0",FOCAL)
+    assert not resolver.may_read("sec_0",FOCAL)
     assert resolver.authorized_entries("sec_0") == ()
     assert resolver.authorized_entries("sec_0",include_unavailable=True) == (focal,)
-    assert HostControlPreferences.from_value(prefs.to_dict()).defaults[stored_unknown].access is HostParameterAccess.WRITE
+    assert resolver.effective("sec_0",("unknown",)).access is HostParameterAccess.NONE
 
-
-def test_enabled_runtime_policy_and_section_override():
     state = SLMSectionState.create(DEFAULT_REGISTRIES)
     state.patterns.active = True
     state.patterns.items["lens_phase"].params.set_param_value("active",True)
-    runtime = SLMSectionRuntime(
-        geometry=SectionGeometry(key="sec_0",x=0,y=0,width=64,height=64),
-        pixel_size_um=8.0,state=state,registries=DEFAULT_REGISTRIES,
-    )
-    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES,runtime=runtime)
-    key = catalog.get(FOCAL).policy_key
-    preferences = HostControlPreferences(
-        defaults={key:HostParameterPolicy("read","normal")},
-        sections={"sec_1":{key:HostParameterPolicy("write","protected")}},
-    )
-    resolver = HostParameterPolicyResolver(catalog,preferences)
-    assert resolver.may_read("sec_0",FOCAL) and not resolver.may_write("sec_0",FOCAL)
-    assert resolver.may_write("sec_1",FOCAL)
-    assert not resolver.may_read("sec_1",("optics","wavelength_nm"))
+    runtime = SLMSectionRuntime(geometry=SectionGeometry(key="sec_0",x=0,y=0,width=64,height=64),
+                                pixel_size_um=8.0,state=state,registries=DEFAULT_REGISTRIES)
+    resolver = HostParameterPolicyResolver(build_host_parameter_catalog(DEFAULT_REGISTRIES,runtime=runtime),prefs)
+    assert resolver.may_write("sec_0",FOCAL)
+    assert resolver.may_write("sec_9",FOCAL)  # policies are globally identical
+    assert not resolver.may_read("sec_0",("optics","wavelength_nm"))
 
 
-def test_preferences_persist_through_setup_file_and_keep_old_fields(tmp_path):
-    path = tmp_path / "setup.json"
-    definition = SLMDefinition(
-        identity=SLMIdentity("slm","SER-01"),
-        geometry=SLMGeometry(width=100,height=50,pixel_size_um=8.0),
-        sections=SLMSectionsDefinition(layout=SectionSplitLayout(n_sections=2,axis="x")),
-    )
-    path.write_text(json.dumps({
-        "definition":definition.to_dict(),
-        "startup_preferences":{"startup_config":"original.h5"},
-        "host_note":"intact",
-    }),encoding="utf-8")
-    from slmcore.setup import load_slm_setup_file
-    _,_,baseline = load_slm_setup_file(path)
-    assert baseline.host_control == HostControlPreferences()
-    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    policy_key = catalog.get(FOCAL).policy_key
-    saved = SLMStartupPreferences.from_dict({
-        **baseline.to_dict(),
-        "host_control":{"defaults":{policy_key:{"access":"write","category":"protected"}},
-                        "sections":{}},
-    })
-    save_slm_startup_preferences(path,saved)
-    _,_,loaded = load_slm_setup_file(path)
-    assert loaded == saved
-    assert json.loads(path.read_text())["host_note"] == "intact"
-    assert json.loads(path.read_text())["startup_preferences"]["startup_config"] == "original.h5"
-
-
-def test_startup_preference_state_uses_validated_catalog_and_atomic_callback():
+def test_workspace_policy_file_is_sparse_atomic_and_shared(tmp_path):
+    workspace = SLMWorkspace(tmp_path)
+    store = workspace.parameter_policy_store
+    assert workspace.parameter_policy_store is store
+    assert not (tmp_path / "parameter_policies.json").exists()
     catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
     key = catalog.get(FOCAL).policy_key
-    updates = []
-    state = StartupPreferencesState(SLMStartupPreferences(),updates.append)
-    state.set_host_control_default(key,HostParameterPolicy("read","normal"),catalog=catalog)
-    state.set_host_control_override("sec_1",key,HostParameterPolicy("write","protected"),catalog=catalog)
-    assert state.host_control().policy("sec_0",key).access is HostParameterAccess.READ
-    assert state.host_control().policy("sec_1",key).access is HostParameterAccess.WRITE
-    assert len(updates) == 2
-    state.set_host_control_override("sec_1",key,None,catalog=catalog)
-    assert state.host_control().policy("sec_1",key).access is HostParameterAccess.READ
-    with pytest.raises(KeyError,match="Unknown"):
-        state.set_host_control_default("param:never/declared",HostParameterPolicy("write"),catalog=catalog)
-    assert len(updates) == 3
-    state.set_host_control_default(key,None,catalog=catalog)
-    assert state.host_control().policy("sec_1",key).access is HostParameterAccess.NONE
-
-
-def test_invalid_preference_fields_are_rejected():
-    with pytest.raises(ValueError):
-        HostParameterPolicy("full","protected")
-    with pytest.raises(ValueError):
-        HostParameterPolicy("write","unprotected")
-    with pytest.raises(TypeError):
-        HostParameterPolicy.from_value("write")
-    with pytest.raises(ValueError):
-        HostControlPreferences(defaults={" ":HostParameterPolicy()})
-    with pytest.raises(TypeError):
-        HostControlPreferences.from_value({"sections":[]})
-
-
-def test_bulk_host_policy_edit_is_atomic_and_preserves_unknown_saved_entries():
-    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
-    focal_key = catalog.get(FOCAL).policy_key
-    unknown_key = "param:missing_plugin/control/params/x"
-    updates = []
-    existing = HostControlPreferences(defaults={
-        unknown_key: HostParameterPolicy("write", "protected"),
-    })
-    state = StartupPreferencesState(
-        SLMStartupPreferences(host_control=existing), updates.append,
-    )
-    state.set_host_control(HostControlPreferences(defaults={
-        unknown_key:existing.defaults[unknown_key],
-        focal_key:HostParameterPolicy("write","protected"),
-    },sections={"sec_1":{focal_key:HostParameterPolicy("read","normal")}}),
-        catalog=catalog,section_keys=("sec_0","sec_1"),
-    )
-    assert len(updates) == 1
-    assert state.host_control().defaults[unknown_key] == existing.defaults[unknown_key]
+    events = []
+    store.subscribe(lambda:events.append(store.preferences.policy("sec_0",key)))
+    store.set_policy(key,HostParameterPolicy("write","protected"),catalog=catalog)
+    assert len(events) == 1
+    data = json.loads((tmp_path/"parameter_policies.json").read_text())
+    assert data == {"version":1,"policies":{key:{"access":"write","category":"protected"}}}
+    assert ParameterPolicyStore(tmp_path).preferences == store.preferences
+    store.set_policy(key,HostParameterPolicy(),catalog=catalog)
+    assert json.loads((tmp_path/"parameter_policies.json").read_text())["policies"] == {}
     with pytest.raises(KeyError):
-        state.set_host_control(HostControlPreferences(defaults={
-            unknown_key:HostParameterPolicy("read","protected"),
-        }),catalog=catalog,section_keys=("sec_0","sec_1"))
-    assert len(updates) == 1
+        store.set_policy("param:unregistered",HostParameterPolicy("write"),catalog=catalog)
+    assert len(events) == 2
+
+
+def test_reject_invalid_or_corrupt_policy_json_without_losing_in_memory_state(tmp_path):
+    store = ParameterPolicyStore(tmp_path)
+    catalog = build_host_parameter_catalog(DEFAULT_REGISTRIES)
+    key = catalog.get(FOCAL).policy_key
+    store.set_policy(key,HostParameterPolicy("read"),catalog=catalog)
+    (tmp_path / "parameter_policies.json").write_text('{"version":4,"policies":{}}')
+    with pytest.raises(ValueError,match="version"):
+        store.reload()
+    assert store.preferences.policy("sec_0",key).access is HostParameterAccess.READ
+
+
+def test_setup_json_does_not_serialize_parameter_policies():
+    preferences = SLMStartupPreferences.from_dict({"startup_config":"sample.h5", "host_control":{"defaults":{"old":{}}}})
+    assert "host_control" not in preferences.to_dict()
+    assert preferences.startup_config == "sample.h5"
+
+
+def test_invalid_policy_payloads():
+    with pytest.raises(ValueError): HostParameterPolicy("full","protected")
+    with pytest.raises(TypeError): HostParameterPolicy.from_value("write")
+    with pytest.raises(ValueError): HostControlPreferences(policies={" ":HostParameterPolicy()})
+    with pytest.raises(ValueError): HostControlPreferences.from_value({"sections":{}})
+
+
+def test_shared_policy_changes_notify_all_live_sessions(tmp_path):
+    from test_host_parameter_service import _session
+    # Two independent SLM application sessions using the same policy store.
+    shared_store = ParameterPolicyStore(tmp_path / "shared")
+    session1, section1, store1 = _session(tmp_path / "one",authorized=False,
+                                          policy_store=shared_store)
+    session2, section2, _unused = _session(tmp_path / "two",authorized=False,
+                                          policy_store=shared_store)
+    events = []
+    from slmcore.application.session import SLMSessionCallbacks
+    session2.set_callbacks(SLMSessionCallbacks(
+        on_host_parameters_changed=lambda key,event:events.append((key,event.reason)),
+    ))
+    catalog=build_host_parameter_catalog(DEFAULT_REGISTRIES)
+    store1.set_policy(catalog.get(FOCAL).policy_key,HostParameterPolicy("read"),catalog=catalog)
+    assert (section2,"policy_changed") in events
+    assert session2.parameter_policies.preferences == session1.parameter_policies.preferences
+    session2.dispose()
+    session1.dispose()
