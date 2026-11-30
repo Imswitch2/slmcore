@@ -100,3 +100,22 @@ def test_host_services_rejects_incomplete_measurement_provider():
 
     with pytest.raises(TypeError,match="measurement_provider"):
         SLMHostServices(measurement_provider=Incomplete())
+
+
+def test_upload_availability_is_live_and_explicit_upload_cannot_succeed_offline():
+    frame = np.zeros((2,2),dtype=np.uint8)
+    available = False
+    received = []
+    device = SLMDeviceProvider(
+        upload_frame=received.append,can_upload_frame=lambda:available,
+    )
+    services = SLMHostServices(device=device)
+    assert not services.can_upload_frame
+    with pytest.raises(RuntimeError,match="unavailable"):
+        services.upload(frame)
+    assert not received
+    available = True
+    assert services.can_upload_frame
+    services.upload(frame)
+    assert received == [frame]
+    assert SLMHostServices(device=MockSLMDeviceProvider()).can_upload_frame

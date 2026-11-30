@@ -610,7 +610,7 @@ class SLMSession:
                 "Compiled configs can only be activated in Fast Config mode"
             )
         resolved,frame = self._read_validated_compiled_frame(path)
-        if not self.upload_frame(frame,report_error=False):
+        if self.host_services.can_upload_frame and not self.upload_frame(frame,report_error=False):
             error = self.last_upload_error
             if error is not None:
                 raise error
@@ -625,7 +625,7 @@ class SLMSession:
         current = self.current_config_path
         if current:
             resolved,frame = self._read_validated_compiled_frame(current)
-            if not self.upload_frame(frame,report_error=False):
+            if self.host_services.can_upload_frame and not self.upload_frame(frame,report_error=False):
                 error = self.last_upload_error
                 if error is not None:
                     raise error
@@ -697,8 +697,8 @@ class SLMSession:
             return None
         if device.requires_explicit_connection:
             return self.connect_device(upload_current_frame=upload_current_frame)
-        if upload_current_frame:
-            self.upload_current_frame()
+        if upload_current_frame and self.host_services.can_upload_frame:
+            self._upload_active_device_frame()
         return DeviceConnectionResult(connected=True)
 
     def connect_device(
@@ -709,9 +709,16 @@ class SLMSession:
         if device is None:
             raise RuntimeError("No SLM device provider is configured")
         result = device.connect()
-        if result.connected and upload_current_frame:
-            self.upload_current_frame()
+        if result.connected and upload_current_frame and self.host_services.can_upload_frame:
+            self._upload_active_device_frame()
         return result
+
+    def _upload_active_device_frame(self) -> None:
+        if self._control_mode is SLMControlMode.FAST_CONFIG:
+            if self.fast_config_path:
+                self.activate_compiled_config(self.fast_config_path)
+        else:
+            self.upload_current_frame()
 
     def disconnect_device(self) -> DeviceConnectionResult:
         self._require_active()
@@ -1156,7 +1163,7 @@ class SLMSession:
         self._require_active()
         frame = self.runtime.artifacts.eightbit
         self._notify("on_frame_changed",frame)
-        if not self.auto_upload_frame:
+        if not self.auto_upload_frame or not self.host_services.can_upload_frame:
             return True
         if self._upload_defer_depth > 0:
             self._upload_pending = True
@@ -1178,7 +1185,7 @@ class SLMSession:
             self._upload_defer_depth -= 1
             if self._upload_defer_depth == 0 and self._upload_pending:
                 self._upload_pending = False
-                if self.auto_upload_frame:
+                if self.auto_upload_frame and self.host_services.can_upload_frame:
                     self._upload_frame_now()
 
     def _upload_frame_now(self) -> bool:

@@ -508,6 +508,7 @@ class SLMQtSession(QtCore.QObject):
             return None
         finally:
             self.panel.set_connection_busy(False)
+            self._calibration.refresh_live_acquisition_all()
 
     def disconnect_device(self,*,show_error: bool=True):
         self._require_active()
@@ -531,6 +532,7 @@ class SLMQtSession(QtCore.QObject):
             return None
         finally:
             self.panel.set_connection_busy(False)
+            self._calibration.refresh_live_acquisition_all()
 
     @QtCore.Slot(bool)
     def _on_connection_requested(self,connect: bool) -> None:
@@ -542,6 +544,9 @@ class SLMQtSession(QtCore.QObject):
             self.disconnect_device(show_error=True)
 
     def _on_panel_upload_failed(self,_error: Any) -> None:
+        device = self.host_services.device
+        if device is not None and device.requires_explicit_connection and not device.can_upload_frame:
+            self.panel.set_connection_state(False)
         if self.control_mode is SLMControlMode.FAST_CONFIG:
             message = (
                 "Fast config upload failed; hardware may still display the "
@@ -555,6 +560,8 @@ class SLMQtSession(QtCore.QObject):
         self.panel.set_status(message,error=True)
 
     def _publish_active_device_frame(self) -> bool:
+        if not self.host_services.can_upload_frame:
+            return True
         if self.control_mode is SLMControlMode.FAST_CONFIG:
             if not self.fast_config_path:
                 return True

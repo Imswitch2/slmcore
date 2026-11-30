@@ -219,3 +219,80 @@ def test_headless_session_owns_explicit_device_lifecycle():
     disconnected = session.disconnect_device()
     assert not disconnected.connected
     assert events == ["connect","disconnect"]
+
+
+def test_unavailable_device_skips_automatic_uploads_and_recovers():
+    runtime = _runtime()
+    available = False
+    frames,uploads,upload_states = [],[],[]
+
+    def connect():
+        nonlocal available
+        available = True
+        return True,"SER123"
+
+    def disconnect():
+        nonlocal available
+        available = False
+        return True,"closed"
+
+    session = SLMSession(
+        runtime=runtime,
+        host_services=SLMHostServices(device=SLMDeviceProvider(
+            upload_frame=lambda frame:uploads.append(frame.copy()),
+            connect=connect,disconnect=disconnect,
+            requires_explicit_connection=True,
+            can_upload_frame=lambda:available,
+        )),
+        callbacks=SLMSessionCallbacks(
+            on_frame_changed=frames.append,
+            on_upload_state_changed=lambda success,error:upload_states.append(success),
+        ),
+    )
+    assert session.publish_current_frame()
+    with session.defer_frame_upload():
+        assert session.publish_current_frame()
+    assert len(frames) == 2
+    assert not uploads and not upload_states
+    assert session.auto_upload_frame
+    assert not session.upload_frame(runtime.artifacts.eightbit,report_error=False)
+    assert upload_states == [False]
+    assert session.connect_device().connected
+    assert len(uploads) == 1
+    assert session.last_upload_error is None
+    np.testing.assert_array_equal(uploads[-1],runtime.artifacts.eightbit)
+
+    # The device can become unavailable after a frame is queued.
+    with session.defer_frame_upload():
+        assert session.publish_current_frame()
+        assert not session.disconnect_device().connected
+    assert session.publish_current_frame()
+    assert len(uploads) == 1
+    assert upload_states == [False,True]
+    assert session.auto_upload_frame
+    assert session.connect_device().connected
+    assert len(uploads) == 2
+
+
+def test_upload_failure_disables_subsequent_automatic_upload_attempts():
+    available = True
+    attempts,errors = [],[]
+
+    def upload(frame):
+        nonlocal available
+        attempts.append(frame)
+        available = False
+        raise RuntimeError("USB connection lost")
+
+    session = SLMSession(
+        runtime=_runtime(),
+        host_services=SLMHostServices(device=SLMDeviceProvider(
+            upload_frame=upload,can_upload_frame=lambda:available,
+        )),
+        callbacks=SLMSessionCallbacks(on_upload_failed=errors.append),
+    )
+    assert not session.publish_current_frame()
+    assert session.publish_current_frame()
+    assert session.publish_current_frame()
+    assert len(attempts) == len(errors) == 1
+    assert session.last_upload_error is errors[0]

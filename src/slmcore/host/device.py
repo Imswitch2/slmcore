@@ -30,6 +30,7 @@ class SLMDeviceProvider:
         connect: Callable[[], Any] | None=None,
         disconnect: Callable[[], Any] | None=None,
         requires_explicit_connection: bool=False,
+        can_upload_frame: Callable[[],bool] | None=None,
     ) -> None:
         if not callable(upload_frame):
             raise TypeError("upload_frame must be callable")
@@ -38,6 +39,10 @@ class SLMDeviceProvider:
         if disconnect is not None and not callable(disconnect):
             raise TypeError("disconnect must be callable or None")
 
+        if can_upload_frame is not None and not callable(can_upload_frame):
+            raise TypeError("can_upload_frame must be callable or None")
+
+        self._can_upload_frame = can_upload_frame
         self._upload_frame = upload_frame
         self._connect = connect
         self._disconnect = disconnect
@@ -53,6 +58,11 @@ class SLMDeviceProvider:
     @property
     def requires_explicit_connection(self) -> bool:
         return self._requires_explicit_connection
+
+    @property
+    def can_upload_frame(self) -> bool:
+        """Live output availability; legacy providers default to available."""
+        return self._can_upload_frame is None or bool(self._can_upload_frame())
 
     @property
     def is_mock(self) -> bool:

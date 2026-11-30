@@ -18,7 +18,7 @@ from slmcore import (
     SLMWorkspace,
 )
 from slmcore.core.engine.section import SectionSplitLayout,create_split_section_geometries
-from slmcore.host import MockSLMDeviceProvider,SLMHostServices
+from slmcore.host import MockSLMDeviceProvider,SLMDeviceProvider,SLMHostServices
 
 
 def _setup():
@@ -32,7 +32,7 @@ def _setup():
     )
 
 
-def _session(tmp_path,*,callbacks=None):
+def _session(tmp_path,*,callbacks=None,device=None):
     setup = _setup()
     workspace = SLMWorkspace(tmp_path)
     store = workspace.config_store(setup.identity,DEFAULT_REGISTRIES)
@@ -42,7 +42,8 @@ def _session(tmp_path,*,callbacks=None):
         correction_provider=workspace.correction_store(setup.identity),
     )
     configuration = SLMConfigurationService(store=store,runtime_factory=factory)
-    device = MockSLMDeviceProvider()
+    if device is None:
+        device = MockSLMDeviceProvider()
     session = SLMSession(
         runtime=factory.create_default(),
         host_services=SLMHostServices(device=device),
@@ -207,3 +208,37 @@ def test_headless_calibration_mismatch_default_is_reject(tmp_path):
     assert prepared.calibration_mismatches
     with pytest.raises(ValueError,match="calibration geometry"):
         session.apply_config_load(prepared)
+
+
+def test_fast_config_preview_offline_and_reconnect_uploads_compiled_frame(tmp_path):
+    available = False
+    uploads,frames,states = [],[],[]
+
+    def connect():
+        nonlocal available
+        available = True
+        return True,"SER123"
+
+    device = SLMDeviceProvider(
+        upload_frame=lambda frame:uploads.append(frame.copy()),
+        connect=connect,disconnect=lambda:True,
+        requires_explicit_connection=True,can_upload_frame=lambda:available,
+    )
+    session,repository,_factory,_device = _session(
+        tmp_path,device=device,callbacks=SLMSessionCallbacks(
+            on_frame_changed=frames.append,
+            on_upload_state_changed=lambda success,error:states.append(success),
+        ),
+    )
+    path_a = _save_config(session,repository,"offline_a.h5",11)
+    path_b = _save_config(session,repository,"offline_b.h5",93)
+    session.load_config(str(path_a))
+    assert session.set_control_mode(SLMControlMode.FAST_CONFIG)
+    session.activate_compiled_config(str(path_b))
+    assert session.fast_config_path == str(path_b)
+    assert not uploads and not states
+    expected = np.full(session.runtime.geometry.shape,93,dtype=np.uint8)
+    np.testing.assert_array_equal(frames[-1],expected)
+    assert session.connect_device().connected
+    assert len(uploads) == 1 and states == [True]
+    np.testing.assert_array_equal(uploads[-1],expected)

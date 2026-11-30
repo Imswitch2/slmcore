@@ -36,9 +36,11 @@ class SLMHostServices:
 
     @property
     def can_upload_frame(self) -> bool:
-        return self.device is not None
+        return self.device is not None and self.device.can_upload_frame
 
     def upload(self,frame: np.ndarray) -> None:
         device = self.device
         if device is not None:
+            if not device.can_upload_frame:
+                raise RuntimeError("SLM frame upload is unavailable")
             device.upload_frame(frame)

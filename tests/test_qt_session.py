@@ -432,3 +432,57 @@ def test_configuration_load_commit_emits_public_outcome():
     finally:
         session.dispose()
         collection.deleteLater()
+
+
+def test_panel_remains_disconnected_in_fallback_and_after_upload_failure():
+    app = _app()
+    from slmcore import SLMSession
+    from slmcore.qt import SLMPanel,SLMQtSession
+
+    runtime = _runtime()
+    panel = SLMPanel(
+        section_snapshots=runtime.get_section_snapshots(),
+        initial_frame=np.zeros_like(runtime.artifacts.eightbit),
+    )
+    available = False
+    hardware_present = False
+    fail_upload = False
+    uploads = []
+
+    def connect():
+        nonlocal available
+        available = hardware_present
+        return available,"SER123" if available else "Mock fallback"
+
+    def upload(frame):
+        nonlocal available
+        uploads.append(frame)
+        if fail_upload:
+            available = False
+            raise RuntimeError("USB connection lost")
+
+    application = SLMSession(
+        runtime=runtime,host_services=SLMHostServices(device=SLMDeviceProvider(
+            upload_frame=upload,connect=connect,disconnect=lambda:True,
+            requires_explicit_connection=True,can_upload_frame=lambda:available,
+        )),cgh_executor=_Executor(),
+    )
+    session = SLMQtSession(application_session=application,panel=panel)
+    session.sigError.disconnect(panel.show_error)
+    try:
+        assert not session.initialize_device().connected
+        assert not panel.connection_state
+        session.publish_current_frame()
+        assert not uploads
+        hardware_present = True
+        assert session.connect_device().connected
+        assert panel.connection_state and len(uploads) == 1
+        fail_upload = True
+        session.publish_current_frame()
+        app.processEvents()
+        assert not panel.connection_state
+        session.publish_current_frame()
+        assert len(uploads) == 2
+    finally:
+        session.dispose()
+        panel.deleteLater()
