@@ -51,6 +51,7 @@ class CalibrationManager(QtCore.QObject):
     ) -> None:
         super().__init__(parent)
         self.controller = controller
+        controller.sigObservationPlaneCatalogChanged.connect(self._observation_planes_changed)
         self.service = controller.calibration_service
         self.display_name = str(controller.display_name)
         self._dialogs: dict[str,CalibrationDialog] = {}
@@ -617,7 +618,6 @@ class CalibrationManager(QtCore.QObject):
             values=dict(payload or {})
             value=self.controller.observation_plane_service.add(ObservationPlaneDefinition(**values))
             if dialog is not None:dialog.finish_observation_edit()
-            self._observation_planes_changed()
             self._refresh_observation_catalog(value.name)
         except Exception as error:self._error("Add observation plane failed",error)
 
@@ -630,7 +630,6 @@ class CalibrationManager(QtCore.QObject):
             values.pop("name",None)
             self.controller.observation_plane_service.update(plane_name,**values)
             if dialog is not None:dialog.finish_observation_edit()
-            self._observation_planes_changed()
             self._refresh_observation_catalog(plane_name)
         except Exception as error:self._error("Update observation plane failed",error)
 
@@ -647,7 +646,7 @@ class CalibrationManager(QtCore.QObject):
         if answer!=QtWidgets.QMessageBox.Yes:return
         try:
             self.controller.observation_plane_service.delete(plane)
-            self._observation_planes_changed(); self._refresh_observation_catalog()
+            self._refresh_observation_catalog()
         except Exception as error:self._error("Delete observation plane failed",error)
 
     @QtCore.Slot(str,str)
@@ -1264,7 +1263,6 @@ class CalibrationManager(QtCore.QObject):
                 parent=None if self._management_dialog is None else self._management_dialog,
             )
             self._observation_planes_dialog=dialog
-            dialog.sigChanged.connect(self._observation_planes_changed)
             dialog.destroyed.connect(lambda *_args:setattr(self,"_observation_planes_dialog",None))
         else:
             dialog.configure_detectors(self._observation_detector_suggestions())
@@ -1281,18 +1279,16 @@ class CalibrationManager(QtCore.QObject):
             return None
         try:
             value=self.controller.observation_plane_service.add(dialog.definition())
-            self._observation_planes_changed()
             return value.name
         except Exception as error:
             self._error("Add observation plane failed",error)
             return None
 
     def _observation_planes_changed(self) -> None:
+        if self._observation_planes_dialog is not None:
+            self._observation_planes_dialog.refresh()
         valid={plane.name for plane in self.controller.observation_plane_service.list()}
         for section in tuple(self.controller.runtime.section_keys):
-            current=self.controller.feedback_service.active_observation_plane(section)
-            if current is not None and current not in valid:
-                self.controller.feedback_service.select_observation_plane(section,None)
             state=self.service.target_state(section)
             if state is not None and state.observation_plane_name not in valid:
                 self.service.select_target_observation_plane(section,None)
@@ -1300,7 +1296,6 @@ class CalibrationManager(QtCore.QObject):
             state=self.service.ensure_target_context(section)
             names,selected,default_pixel_size=self._observation_context(section,state)
             dialog.configure_observation_planes(names,selected,default_pixel_size)
-        self.controller._feedback.refresh_observation_planes()
         for section,dialog in tuple(self._fov_dialogs.items()):
             state=self.controller.fov_calibration_service.state(section)
             current=None if state is None else state.observation_plane_name
@@ -1815,6 +1810,7 @@ class CalibrationManager(QtCore.QObject):
     def dispose(self) -> None:
         if self._disposed:
             return
+        self.controller.sigObservationPlaneCatalogChanged.disconnect(self._observation_planes_changed)
         self.close_all_dialogs()
         if self._management_dialog is not None:
             dialog=self._management_dialog

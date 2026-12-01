@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .feedback.context import AcquisitionContext
+
 from dataclasses import dataclass,field,replace
 import math
 from typing import Any,Mapping
@@ -68,6 +70,7 @@ class FOVCalibrationService:
         self.measurements=measurements
         self._states: dict[str,FOVCalibrationState]={}
         self._requests={}
+        self._request_tokens={}
 
     def set_measurement_dispatcher(self,measurements: MeasurementDispatcher | None) -> None:
         self.measurements=measurements
@@ -92,6 +95,7 @@ class FOVCalibrationService:
         return state
 
     def discard(self,section_key: str) -> None:
+        self._request_tokens.pop(str(section_key),None)
         request=self._requests.pop(str(section_key),None)
         if request is not None:
             try: request.cancel()
@@ -178,7 +182,10 @@ class FOVCalibrationService:
         state=self.ensure_reference(section_key,mapping_name)
         if not state.observation_plane_name:
             raise RuntimeError("Select an observation plane before acquisition.")
+        if state.observation_plane_name != self.observation_planes.active_plane:
+            raise RuntimeError(f"Select {state.observation_plane_name!r} as the active observation plane before acquisition.")
         if pixel_size_um is not None: self.set_pixel_size_override(section_key,mapping_name,pixel_size_um)
+        context=AcquisitionContext.capture(self.observation_planes,pixel_size_um=state.pixel_size_um_override)
         m=self.measurements
         if m is None or not m.available: raise RuntimeError("Live acquisition is unavailable because no measurement provider is connected. Connect a detector or load an image from file instead.")
         if self.session.runtime.get_section_cgh_status(section_key).result_state is not CGHResultState.CURRENT:
@@ -186,25 +193,40 @@ class FOVCalibrationService:
         selected=str(source or self.preferred_source(section_key,mapping_name) or "").strip()
         if not selected: raise RuntimeError("Select a detector/source for the active observation plane before acquiring an FOV-calibration image.")
         state.source=selected
-        old=self._requests.pop(str(section_key),None)
+        key=str(section_key)
+        token=object()
+        self._request_tokens[key]=token
+        old=self._requests.pop(key,None)
         if old is not None:
             try: old.cancel()
             except Exception: pass
+        def finish():
+            if self._request_tokens.get(key) is not token:
+                return False
+            self._request_tokens.pop(key,None)
+            self._requests.pop(key,None)
+            return True
         def success(measurement):
-            self._requests.pop(str(section_key),None)
+            if not finish(): return
             try:
-                value=self.commit_measurement(section_key,mapping_name,measurement,source=selected)
+                if context.generation != self.observation_planes.selection_generation or self._states.get(key) is not state or state.observation_plane_name != context.identity[0]:
+                    raise RuntimeError("Observation context changed during acquisition")
+                value=self.commit_measurement(section_key,mapping_name,context.normalize(measurement),source=selected)
                 if on_result: on_result(value)
             except Exception as error:
                 if on_error: on_error(error)
         def failure(error):
-            self._requests.pop(str(section_key),None)
+            if not finish(): return
             if on_error: on_error(error if isinstance(error,Exception) else RuntimeError(str(error)))
-        request=m.acquire(section_key,selected,metadata={
-            "workflow":"fov_mapping_calibration","mapping_name":mapping_name,
-            "observation_plane":state.observation_plane_name,"source":selected,
-        },on_result=success,on_error=failure)
-        if request.active: self._requests[str(section_key)]=request
+        try:
+            request=m.acquire(section_key,selected,metadata={
+                "workflow":"fov_mapping_calibration","mapping_name":mapping_name,
+                **context.metadata,"source":selected,
+            },on_result=success,on_error=failure)
+        except Exception as error:
+            failure(error)
+            raise
+        if self._request_tokens.get(key) is token and request.active: self._requests[key]=request
         return request
 
     def commit_measurement(self,section_key: str,mapping_name: str,measurement: ImageMeasurement,*,source: str | None=None,pixel_size_um: float | None=None) -> FOVCalibrationState:

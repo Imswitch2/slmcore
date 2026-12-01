@@ -18,10 +18,27 @@ class FeedbackComponent:
         runtime_provider: Callable[[], "SLMRuntime"],
         callbacks_provider: Callable[[], "SLMFeedbackCallbacks"],
         editor_writes_allowed: Callable[[], bool],
+        feedback_context=None,
     ) -> None:
         self._runtime_provider = runtime_provider
         self._callbacks_provider = callbacks_provider
         self._editor_writes_allowed = editor_writes_allowed
+        self._feedback_context = feedback_context
+
+    def _feedback_status(self, section):
+        if self._feedback_context is not None:
+            return self._feedback_context.feedback_status(section)
+        return self._runtime.get_section_feedback_status(section)
+
+    def _feedback_inspection(self, section):
+        if self._feedback_context is not None:
+            return self._feedback_context.feedback_inspection(section)
+        return self._runtime.get_section_feedback_inspection(section)
+
+    def _require_compatible_measurement(self, section):
+        if self._feedback_context is not None:
+            return self._feedback_context.require_current_measurement(section)
+        return self._runtime.get_section_feedback_inspection(section).measurement
 
     @property
     def _runtime(self) -> "SLMRuntime":

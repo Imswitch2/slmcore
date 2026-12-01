@@ -258,7 +258,8 @@ def test_geometry_calibration_workflow_is_manual_and_restores_only_on_finish(mon
     dispatcher.complete(measurement)
 
     context=session.geometry_calibration.context("sec_0","sample")
-    assert context["measurement"] is measurement
+    assert context["measurement"].measurement_id == measurement.measurement_id
+    assert context["measurement"].observation_plane == "sample"
     assert context["localization"] is None
     assert context["frame_active"] is True
     assert len(uploads) == 1
@@ -275,7 +276,8 @@ def test_geometry_calibration_workflow_is_manual_and_restores_only_on_finish(mon
     session.feedback.select_observation_plane("sec_0","sample")
     context=session.geometry_calibration.context("sec_0","sample")
     assert context["frame_active"] is False
-    assert context["measurement"] is measurement
+    assert context["measurement"].measurement_id == measurement.measurement_id
+    assert context["measurement"].observation_plane == "sample"
     assert len(uploads) == 2
     np.testing.assert_array_equal(uploads[-1],runtime.artifacts.eightbit)
 

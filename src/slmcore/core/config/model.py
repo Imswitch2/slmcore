@@ -608,6 +608,7 @@ def _acquisition_to_dict(value: ImageMeasurement) -> Mapping[str,Any]:
         "image":np.array(value.image,copy=True),
         "source":value.source,
         "detector":value.detector,
+        "pixel_size_um":value.pixel_size_um,
         "created_at":value.created_at,
         "measurement_id":value.measurement_id,
         "metadata":deepcopy(dict(value.metadata)),
@@ -625,6 +626,7 @@ def _acquisition_from_dict(data: Mapping[str,Any]) -> ImageMeasurement:
         created_at=str(data.get("created_at","") or ""),
         measurement_id=str(data.get("measurement_id","") or ""),
         metadata=data.get("metadata",{}),
+        pixel_size_um=data.get("pixel_size_um"),
     )
 
 

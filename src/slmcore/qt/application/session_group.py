@@ -21,12 +21,66 @@ class SLMQtSessionGroup(QtCore.QObject):
     sigSessionAdded = QtCore.Signal(str,object)
     sigSessionRemoved = QtCore.Signal(str)
     sigCatalogChanged = QtCore.Signal()
+    sigMeasurementObservationPlaneChanged = QtCore.Signal(object)
+    sigObservationPlaneCatalogChanged = QtCore.Signal()
 
-    def __init__(self,parent: QtCore.QObject | None=None) -> None:
+    def __init__(self,parent: QtCore.QObject | None=None, *, observation_plane_service=None) -> None:
         super().__init__(parent)
         self._sessions: dict[str, SLMQtSession] = {}
         self._control_mode = SLMControlMode.EDITOR
         self._availability = True
+        self._observation_plane_service = None
+        self._explicit_observation_service = observation_plane_service is not None
+        if observation_plane_service is not None:
+            self._attach_observation_service(observation_plane_service)
+
+    def _emit_observation_selection(self, plane):
+        self.sigMeasurementObservationPlaneChanged.emit(plane)
+
+    def _emit_observation_catalog(self):
+        self.sigObservationPlaneCatalogChanged.emit()
+
+    def _attach_observation_service(self, service):
+        self._observation_plane_service = service
+        service.subscribe_selection_changed(self._emit_observation_selection)
+        service.subscribe_catalog_changed(self._emit_observation_catalog)
+
+    def _detach_observation_service(self):
+        service = self._observation_plane_service
+        if service is not None:
+            service.unsubscribe_selection_changed(self._emit_observation_selection)
+            service.unsubscribe_catalog_changed(self._emit_observation_catalog)
+        self._observation_plane_service = None
+
+    @property
+    def observation_plane_service(self):
+        return self._observation_plane_service
+
+    def _require_observation_owner(self):
+        if QtCore.QThread.currentThread() != self.thread():
+            raise RuntimeError("Observation plane access requires the owning Qt thread")
+
+    def list_measurement_observation_planes(self):
+        self._require_observation_owner()
+        service = self.observation_plane_service
+        return () if service is None else tuple(p.name for p in service.list())
+
+    def get_measurement_observation_plane(self):
+        self._require_observation_owner()
+        service = self.observation_plane_service
+        return None if service is None else service.active_plane
+
+    def select_measurement_observation_plane(self, name):
+        self._require_observation_owner()
+        service = self.observation_plane_service
+        if service is None:
+            raise RuntimeError("No observation-plane service is configured")
+        return service.select(name)
+
+    def dispose(self):
+        for key in tuple(self._sessions):
+            self.remove_session(key)
+        self._detach_observation_service()
 
     @property
     def control_mode(self) -> SLMControlMode:
@@ -79,12 +133,17 @@ class SLMQtSessionGroup(QtCore.QObject):
             raise ValueError("session key cannot be empty")
         if session_key in self._sessions:
             raise KeyError("SLM Qt session %r is already registered" % session_key)
+        service = session.observation_plane_service
+        if self._observation_plane_service is not None and service is not self._observation_plane_service:
+            raise ValueError("SLM sessions must share one observation-plane service")
         if session.control_mode is not self._control_mode:
             if not session.set_control_mode(self._control_mode):
                 raise RuntimeError(
                     "Could not synchronize session %r to group control mode"
                     % session_key
                 )
+        if self._observation_plane_service is None:
+            self._attach_observation_service(service)
         self._sessions[session_key] = session
         session.sigControlModeAvailabilityChanged.connect(
             self._on_session_availability_changed
@@ -114,6 +173,8 @@ class SLMQtSessionGroup(QtCore.QObject):
         except (RuntimeError,TypeError):
             pass
         self._refresh_availability()
+        if not self._sessions and not self._explicit_observation_service:
+            self._detach_observation_service()
         self.sigSessionRemoved.emit(key)
         self.sigCatalogChanged.emit()
 

@@ -43,6 +43,9 @@ class FeedbackCoordinator(QtCore.QObject):
         # Qt deletes closed windows later. A destroyed signal from a previous
         # window must not unregister a newly reopened one for the same section.
         self._window_tokens: dict[str,object] = {}
+        self._observation_dirty_windows: set[str] = set()
+        self._qt_session.sigMeasurementObservationPlaneChanged.connect(self._on_observation_changed)
+        self._qt_session.sigObservationPlaneCatalogChanged.connect(self._on_catalog_changed)
 
         flush_section = lambda key:self._qt_session.flush_section(key,propagate=True)
         synchronize_section = self._qt_session.synchronize_section
@@ -136,11 +139,11 @@ class FeedbackCoordinator(QtCore.QObject):
                     section_key
                 ).window()
                 window = CGHSessionWindow(
-                    status=self._qt_session.runtime.get_section_feedback_status(
+                    status=self._feedback_service.feedback_status(
                         section_key
                     ),
                     inspection=(
-                        self._qt_session.runtime.get_section_feedback_inspection(
+                        self._feedback_service.feedback_inspection(
                             section_key
                         )
                     ),
@@ -161,6 +164,8 @@ class FeedbackCoordinator(QtCore.QObject):
                     ),
                     parent=parent,
                 )
+                window._observation_compatible = self._feedback_service.context.is_compatible
+                window._observation_generation = self._feedback_service.context.observation_planes.selection_generation
                 self._windows[section_key] = window
                 token = object()
                 self._window_tokens[section_key] = token
@@ -171,6 +176,7 @@ class FeedbackCoordinator(QtCore.QObject):
                 window.sigDefineObservationPlaneRequested.connect(
                     lambda key=section_key:self._define_observation_plane(key)
                 )
+                window.sigShown.connect(lambda key=section_key:self._refresh_hidden_observation_window(key))
                 window.destroyed.connect(
                     lambda _obj=None,key=section_key,token=token:
                         self._forget_window_if_current(key,token)
@@ -201,6 +207,7 @@ class FeedbackCoordinator(QtCore.QObject):
             return
         self._window_tokens.pop(section_key,None)
         self._windows.pop(section_key,None)
+        self._observation_dirty_windows.discard(section_key)
 
     def close_windows(self) -> None:
         windows = tuple(self._windows.values())
@@ -208,13 +215,51 @@ class FeedbackCoordinator(QtCore.QObject):
         # can emit destroyed immediately or on a later event-loop iteration.
         self._windows.clear()
         self._window_tokens.clear()
+        self._observation_dirty_windows.clear()
         for window in windows:
             window.close()
             window.deleteLater()
 
+    def _on_observation_changed(self, _plane):
+        self.refresh_observation_planes()
+
+    def _on_catalog_changed(self):
+        self.refresh_observation_planes()
+
     def refresh_observation_planes(self) -> None:
-        for section_key in tuple(self._windows):
-            self.synchronize_feedback_state(section_key)
+        for section_key, window in tuple(self._windows.items()):
+            if window.isVisible():
+                self.refresh_observation_context(section_key)
+            else:
+                self._observation_dirty_windows.add(section_key)
+
+    def _refresh_hidden_observation_window(self,section_key):
+        if section_key in self._observation_dirty_windows:
+            self.refresh_observation_context(section_key)
+
+    def refresh_observation_context(self, section_key):
+        window = self._windows.get(section_key)
+        if window is None:
+            return
+        self._observation_dirty_windows.discard(section_key)
+        service = self._feedback_service
+        generation = service.context.observation_planes.selection_generation
+        selection_changed = window._observation_generation != generation
+        window._observation_generation = generation
+        planes = tuple(p.name for p in service.observation_planes())
+        plane = service.active_observation_plane(section_key)
+        sources = self.available_sources(section_key)
+        window.configure_observation_planes(planes, plane)
+        window.configure_detectors(sources, self.preferred_source(section_key,sources))
+        window.refresh_observation_context(
+            service.feedback_status(section_key),
+            service.feedback_inspection(section_key),
+            self.localization_context(section_key),
+            is_compatible=service.context.is_compatible,
+            selection_changed=selection_changed,
+        )
+        self._references.synchronize(section_key,window,lightweight=True)
+        self._synchronize_geometry_warning(section_key,window)
 
     def _define_observation_plane(self,section_key: str) -> None:
         window=self._windows.get(section_key)
@@ -244,8 +289,8 @@ class FeedbackCoordinator(QtCore.QObject):
             sources,self.preferred_source(section_key,sources),
         )
         window.set_session_state(
-            runtime.get_section_feedback_status(section_key),
-            runtime.get_section_feedback_inspection(section_key),
+            self._feedback_service.feedback_status(section_key),
+            self._feedback_service.feedback_inspection(section_key),
             session_inspection,
             runtime.get_section_cgh_status(section_key),
             self.localization_context(section_key),
@@ -278,9 +323,10 @@ class FeedbackCoordinator(QtCore.QObject):
             sources,self.preferred_source(section_key,sources),
         )
         window.set_feedback_state(
-            runtime.get_section_feedback_status(section_key),
-            runtime.get_section_feedback_inspection(section_key),
+            self._feedback_service.feedback_status(section_key),
+            self._feedback_service.feedback_inspection(section_key),
             self.localization_context(section_key),
+            stored_feedback=runtime.get_section_feedback_inspection(section_key),
         )
         self._references.synchronize(section_key,window,lightweight=True)
         self._synchronize_geometry_warning(section_key,window)
@@ -357,7 +403,12 @@ class FeedbackCoordinator(QtCore.QObject):
     def _on_action(
         self,section_key: str,action: str,options: Mapping[str,Any],
     ) -> None:
-        self._actions.dispatch(section_key,action,options)
+        try:
+            self._actions.dispatch(section_key,action,options)
+        except Exception as error:
+            if action == MeasurementsAction.OBSERVATION_PLANE_SET.value:
+                self.refresh_observation_context(section_key)
+            self._error("Measurements & Corrections failed",error)
 
     # ------------------------------------------------------------------
     # Delegated measurement/localization API
@@ -620,4 +671,6 @@ class FeedbackCoordinator(QtCore.QObject):
         pass
 
     def dispose(self) -> None:
+        self._qt_session.sigMeasurementObservationPlaneChanged.disconnect(self._on_observation_changed)
+        self._qt_session.sigObservationPlaneCatalogChanged.disconnect(self._on_catalog_changed)
         self.close_windows()

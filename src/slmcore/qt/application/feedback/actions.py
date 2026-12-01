@@ -44,8 +44,6 @@ class FeedbackActionRouter:
     def dispatch(
         self,section_key: str,action: str,options: Mapping[str,Any],
     ) -> None:
-        if not self._editor_writes_allowed():
-            return
         try:
             request = MeasurementsAction(str(action))
         except Exception:
@@ -64,7 +62,7 @@ class FeedbackActionRouter:
                 section_key,values.get("plane"),
             )
             return
-        if self._automatic.operation_active:
+        if not self._editor_writes_allowed() or self._automatic.operation_active:
             return
 
         if request is MeasurementsAction.ACQUIRE:

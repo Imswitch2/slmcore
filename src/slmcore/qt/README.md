@@ -320,3 +320,49 @@ and standard Qt composition.
 Cross-SLM policies remain host-level. For example, a host may propagate one
 `RuntimeViewInteractionSettings` choice across several SLM sessions without making
 an individual `SLMPanel` aware of other devices.
+
+## Shared observation context
+
+An `SLMQtSessionFactory` creates one `ObservationPlaneService` for its optical
+setup and injects it into all its application sessions. A headless host can
+share the same service through `SLMSession(observation_plane_service=...)`;
+several factories may also explicitly share it. A workspace is a catalog,
+not a process-wide live-selection singleton. Separate factories are independent
+unless explicitly given the same service. `SLMQtSessionGroup` requires all
+registered sessions to use the identical service instance.
+
+Use the group API to read or change the shared selection:
+
+```python
+group.list_measurement_observation_planes()
+group.get_measurement_observation_plane()
+group.select_measurement_observation_plane("Sample")
+group.sigMeasurementObservationPlaneChanged.connect(on_plane_changed)
+```
+
+The existing section-addressed session methods remain adapters. Both session
+and group `sigMeasurementObservationPlaneChanged` now emit **one argument**
+(the plane name or `None`), not a section/plane pair. Catalog notifications are
+separate (`sigObservationPlaneCatalogChanged`). A no-op selection emits no event.
+Any CGH window can change the global plane; this does not move optical hardware
+or change SLM configuration, correction, CGH generation or frame. Hosts must
+invoke Qt-facing APIs on their owning thread. Plane selection is also available
+in Fast Config mode, while measurement and editing operations remain restricted.
+
+Each section stores one current feedback measurement with acquisition-plane
+identity (name and creation timestamp). A different active plane hides the
+measurement/localization from active feedback; returning to the same plane
+restores it unless a new measurement has replaced it. Existing historical rounds
+are retained. Application feedback operations must use the context-aware
+`feedback_service.feedback_status`, `feedback_inspection` and `current_measurement`
+accessors rather than treating raw runtime inspection as active availability.
+Legacy name-only/unidentified measurements are inspection-only when planes exist.
+Acquisition scale is saved with the measurement. In-flight acquisitions spanning
+a selection change are discarded, and automatic feedback temporarily blocks
+selection changes. Independent geometry/FOV calibration data is retained, but
+live acquisition requires its target plane to be selected.
+
+Dispose sessions before disposing their shared observation service. Groups
+unsubscribe from the service when disposed; a shared service is not disposed by
+an individual session. The setup owner may dispose `factory.observation_plane_service`
+when all sessions and groups using it are finished.

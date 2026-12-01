@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any,Callable,Mapping,Sequence,TYPE_CHECKING
 
 import numpy as np
@@ -19,6 +18,7 @@ from ...workspace.position_reference_store import (
     PositionReferenceLifetime,PositionReferenceRecord,PositionReferenceStore,
 )
 from .adaptation import FeedbackAdaptationService
+from .context import FeedbackContext
 from .automatic import AutomaticFeedbackRunner
 from .contracts import (
     AutomaticFeedbackState,FeedbackParameterUpdateResult,MeasurementDispatcher,
@@ -56,17 +56,17 @@ class SLMFeedbackService:
     ) -> None:
         self._application_session = application_session
         self._callbacks = callbacks or SLMFeedbackCallbacks()
-        # Feedback owns observation selection independently from mapping/calibration.
-        self._observation_plane_by_section: dict[str,str | None] = {}
-        self._source_override_by_section: dict[str,str] = {}
+        self._source_override_by_section: dict[str,tuple[int,str]] = {}
 
         runtime_provider = lambda:self._application_session.runtime
         callbacks_provider = lambda:self._callbacks
+        self.context = FeedbackContext(runtime_provider, application_session.observation_planes)
         editor_writes_allowed = lambda:bool(self._application_session.editor_writes_allowed)
         self._measurement = MeasurementService(
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=self.context,
             commit_measurement=lambda *args,**kwargs:
                 self._localization.commit_measurement(*args,**kwargs),
             dispatcher=measurements,
@@ -77,6 +77,7 @@ class SLMFeedbackService:
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=self.context,
             active_feedback_plane=self._active_feedback_plane,
             update_committed_analysis=self._update_committed_analysis,
             observation_geometry=observation_geometry,
@@ -85,6 +86,7 @@ class SLMFeedbackService:
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=self.context,
             active_feedback_plane=self._active_feedback_plane,
             feedback_orientation=self._geometry.feedback_orientation,
             current_config_path=lambda:self._application_session.current_config_path,
@@ -95,6 +97,7 @@ class SLMFeedbackService:
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=self.context,
             feedback_orientation=self._geometry.feedback_orientation,
             update_committed_analysis=self._update_committed_analysis,
             refresh_editable_reference=(
@@ -106,10 +109,12 @@ class SLMFeedbackService:
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=self.context,
             cancel_cgh=lambda key:self._application_session.cancel_cgh(key),
             feedback_orientation=self._geometry.feedback_orientation,
             resolve_position_reference=self._references._resolve_position_reference,
         )
+        self._observation_operation = object()
         self._automatic = AutomaticFeedbackRunner(
             runtime_provider=runtime_provider,
             can_run=lambda:bool(self.can_run_automatic_feedback),
@@ -132,6 +137,7 @@ class SLMFeedbackService:
             apply_intensity_feedback=self._adaptation.apply_intensity_feedback,
             report_error=self._error,
             report_warning=self._warning,
+            on_activity_changed=lambda active: application_session.observation_planes.set_operation_active(self._observation_operation,active),
         )
 
     @property
@@ -185,46 +191,39 @@ class SLMFeedbackService:
             return "Automatic feedback is unavailable while frame upload is deferred."
         return ""
 
+    def feedback_status(self, section_key):
+        return self.context.feedback_status(section_key)
+
+    def feedback_inspection(self, section_key):
+        return self.context.feedback_inspection(section_key)
+
+    def current_measurement(self, section_key):
+        return self.context.current_measurement(section_key)
+
     def observation_planes(self):
         """Return the observation-plane catalog available to feedback."""
         return self._application_session.observation_planes.list()
 
     def active_observation_plane(self,section_key: str) -> str | None:
-        section = str(section_key)
-        if section in self._observation_plane_by_section:
-            return self._observation_plane_by_section[section]
-        planes = self.observation_planes()
-        selected = planes[0].name if len(planes) == 1 else None
-        self._observation_plane_by_section[section] = selected
-        return selected
+        if str(section_key) not in self._application_session.runtime.section_keys:
+            raise KeyError(section_key)
+        return self._application_session.observation_planes.active_plane
 
     def select_observation_plane(self,section_key: str,observation_plane_name: str | None) -> bool:
-        """Select feedback measurement context without touching mapping/CGH state."""
-        self._require_editor_mode()
-        section = str(section_key)
-        selected = str(observation_plane_name or "").strip() or None
-        if selected is not None:
-            self._application_session.observation_planes.get(selected)
-        previous = self.active_observation_plane(section)
-        if selected == previous:
-            return False
-        self._measurement.cancel_measurement(section)
-        self._application_session.runtime.clear_section_feedback_measurement(section)
-        self._observation_plane_by_section[section] = selected
-        # A plane change suggests the new plane's detector again; explicit source
-        # overrides are workflow-local and do not change observation identity.
-        self._source_override_by_section.pop(section,None)
-        self._callbacks.on_feedback_state_changed(section)
-        return True
+        if section_key not in self._application_session.runtime.section_keys:
+            raise KeyError(section_key)
+        return self._application_session.observation_planes.select(observation_plane_name)
 
     def set_source_override(self,section_key: str,source: str | None) -> bool:
         section = str(section_key)
         value = str(source or "").strip()
-        previous = self._source_override_by_section.get(section,"")
+        generation = self._application_session.observation_planes.selection_generation
+        old_generation, old_source = self._source_override_by_section.get(section,(generation,""))
+        previous = old_source if old_generation == generation else ""
         if value == previous:
             return False
         if value:
-            self._source_override_by_section[section] = value
+            self._source_override_by_section[section] = (generation,value)
         else:
             self._source_override_by_section.pop(section,None)
         self._callbacks.on_feedback_state_changed(section)
@@ -261,8 +260,8 @@ class SLMFeedbackService:
     ) -> str | None:
         available = tuple(available)
         override = self._source_override_by_section.get(str(section_key))
-        if override and override in available:
-            return override
+        if override and override[0] == self._application_session.observation_planes.selection_generation and override[1] in available:
+            return override[1]
         observation_plane_name = self.active_observation_plane(section_key)
         if observation_plane_name is not None:
             detector = self._application_session.observation_planes.get(observation_plane_name).preferred_detector
@@ -419,9 +418,7 @@ class SLMFeedbackService:
         reuse_previous_localization: bool=False,
     ) -> bool:
         self._require_observation_plane_for_measurement(section_key)
-        _plane_name,fallback_pixel_size_um = self._measurement_context(section_key)
-        if measurement.pixel_size_um is None and fallback_pixel_size_um is not None:
-            measurement = replace(measurement,pixel_size_um=fallback_pixel_size_um)
+        measurement = self.context.capture().normalize(measurement)
         return self._localization.commit_measurement(
             section_key,
             measurement,
@@ -558,6 +555,7 @@ class SLMFeedbackService:
         reuse_previous_localization: bool=False,
     ) -> bool:
         self._require_editor_mode()
+        self._require_observation_plane_for_measurement(section_key)
         return self._automatic.start(
             section_key,
             rounds=rounds,
@@ -574,6 +572,7 @@ class SLMFeedbackService:
 
     def dispose(self) -> None:
         self.prepare_runtime_change()
+        self._application_session.observation_planes.set_operation_active(self._observation_operation,False)
         self._references.dispose()
         self._geometry.dispose()
 
@@ -584,6 +583,8 @@ class SLMFeedbackService:
     def _update_committed_analysis(
         self,section_key: str,localization: LocalizationResult | None=None,
     ) -> None:
+        if self.current_measurement(section_key) is None:
+            return
         try:
             runtime = self._application_session.runtime
             analysis = runtime.compute_section_feedback_intensity_analysis(

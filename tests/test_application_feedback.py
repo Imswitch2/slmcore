@@ -135,9 +135,12 @@ def test_measurement_context_changes_use_feedback_state_refresh_and_noop_params_
         ),
     )
 
+    changes = []
+    session.observation_planes.subscribe_selection_changed(changes.append)
     assert session.feedback.select_observation_plane("sec_0","Main")
     assert section_refreshes == []
-    assert feedback_refreshes == ["sec_0"]
+    assert feedback_refreshes == []
+    assert changes == ["Main"]
 
     feedback_refreshes.clear()
     assert session.feedback.set_source_override("sec_0","other_cam")
@@ -255,11 +258,12 @@ def test_feedback_exposes_geometry_as_read_only_context():
 
 
 def _attach_reference_localization(
-    runtime,section_key="sec_0",*,image_shape=(96,112),detector="cam",
+    session,section_key="sec_0",*,image_shape=(96,112),detector="cam",
     pixel_size_um=None,crop_coord=(8,72,16,80),measured_shift=(1.0,2.0),
 ):
     from slmcore.core.cgh.localization import LocalizationResult
 
+    runtime = session.runtime
     section = runtime._get_section(section_key)
     resolution = section._cgh_session.create_target_resolution(
         section.state.cgh,section._build_context(section.state),
@@ -269,6 +273,7 @@ def _attach_reference_localization(
     measurement = ImageMeasurement(
         image=image,source="cam",detector=detector,pixel_size_um=pixel_size_um,
     )
+    measurement = session.feedback.context.capture().normalize(measurement)
     runtime.set_section_feedback_measurement(section_key,measurement)
     parameters = dict(
         runtime.get_section_feedback_status(section_key).localization_params
@@ -318,7 +323,7 @@ def test_position_reference_accepts_inferred_but_not_unresolved_sites(tmp_path):
     runtime = _runtime()
     session = SLMSession(runtime=runtime,position_reference_store=store)
     _set_feedback_observation_planes(session,"sample")
-    full = _attach_reference_localization(runtime)
+    full = _attach_reference_localization(session)
     diagnostics = dict(full.diagnostics)
     diagnostics.update({
         "matched_mask":(True,False,True,True),
@@ -362,7 +367,7 @@ def test_named_session_reference_is_shared_but_selection_is_transient(tmp_path):
         position_reference_store=store,
     )
     _set_feedback_observation_planes(session_a,"sample")
-    localization = _attach_reference_localization(runtime_a)
+    localization = _attach_reference_localization(session_a)
 
     reference = session_a.feedback.add_position_reference(
         "sec_0","aligned OFF",
@@ -417,7 +422,7 @@ def test_position_reference_workflow_remains_available_with_stored_correction(tm
     runtime = _runtime()
     session = SLMSession(runtime=runtime,position_reference_store=store)
     _set_feedback_observation_planes(session,"sample")
-    _attach_reference_localization(runtime)
+    _attach_reference_localization(session)
     session.feedback.add_position_reference("sec_0","first reference")
 
     original_status = runtime.get_section_feedback_status
@@ -459,7 +464,7 @@ def test_reference_source_updates_preserve_correction_model_state(tmp_path):
     session=SLMSession(runtime=runtime,position_reference_store=store)
     _set_feedback_observation_planes(session,"sample")
     from dataclasses import replace
-    localization=_attach_reference_localization(runtime)
+    localization=_attach_reference_localization(session)
     diagnostics=dict(localization.diagnostics)
     diagnostics.update({
         "affine_linear":((32.0,0.0),(0.0,32.0)),
@@ -512,7 +517,7 @@ def test_named_reference_reindexes_source_orientation_for_destination_section(tm
         ),
     )
     _set_feedback_observation_planes(session_a,"sample")
-    localization_a = _attach_reference_localization(runtime_a)
+    localization_a = _attach_reference_localization(session_a)
     session_a.geometry_calibration.save_manual(
         "sec_0","sample","rotate_180",
     )
@@ -527,7 +532,7 @@ def test_named_reference_reindexes_source_orientation_for_destination_section(tm
         ),
     )
     _set_feedback_observation_planes(session_b,"sample")
-    localization_b = _attach_reference_localization(runtime_b)
+    localization_b = _attach_reference_localization(session_b)
     session_b.geometry_calibration.save_manual(
         "sec_0","sample","flip_vertical",
     )
@@ -658,7 +663,7 @@ def test_switching_default_fov_calibration_marks_position_feedback_stale(tmp_pat
     session.fov_mapping_runtime.select_fov_mapping_correction("sec_0","field A")
     session.fov_mapping_runtime.set_default_fov_mapping_correction("sec_0")
 
-    _attach_reference_localization(runtime)
+    _attach_reference_localization(session)
     session.feedback.apply_position_correction("sec_0")
     assert runtime.get_section_feedback_status("sec_0").position_active is True
 
@@ -838,9 +843,13 @@ def test_feedback_observation_plane_switch_does_not_change_mapping_fov_or_cgh(tm
         after_fov["baseline_positions_kxy"],before_fov["baseline_positions_kxy"],
     )
     assert session.fov_mapping_runtime.fov_mapping_context("sec_0")["applied"] is True
-    # Measurement/localization state belongs to the old observation context and is
-    # intentionally invalidated without changing generated pattern state.
-    assert runtime.get_section_feedback_inspection("sec_0").measurement is None
+    # Stored feedback is untouched, but the active view excludes it.
+    stored = runtime.get_section_feedback_inspection("sec_0").measurement
+    assert stored is not None
+    assert session.feedback.feedback_inspection("sec_0").measurement is None
+    assert not session.feedback.feedback_status("sec_0").acquisition_available
+    session.feedback.select_observation_plane("sec_0","Main")
+    assert session.feedback.current_measurement("sec_0") is stored
 
 
 def test_multiple_observation_planes_require_explicit_feedback_selection(tmp_path):
@@ -1128,7 +1137,7 @@ def test_named_reference_affine_correction_uses_one_continuous_field(tmp_path):
         runtime=reference_runtime,position_reference_store=store,
     )
     _set_feedback_observation_planes(reference_session,"sample")
-    reference_localization = _attach_reference_localization(reference_runtime)
+    reference_localization = _attach_reference_localization(reference_session)
     reference_session.feedback.add_position_reference("sec_0","488 reference")
 
     current_runtime = _runtime(serial="SER-405")
@@ -1136,7 +1145,7 @@ def test_named_reference_affine_correction_uses_one_continuous_field(tmp_path):
         runtime=current_runtime,position_reference_store=store,
     )
     _set_feedback_observation_planes(current_session,"sample")
-    current_localization = _attach_reference_localization(current_runtime)
+    current_localization = _attach_reference_localization(current_session)
 
     # One deliberately bad current spot makes the desired per-spot correction
     # non-affine. Affine mode must not preserve that one independent jump.
@@ -1253,7 +1262,7 @@ def test_named_reference_affine_correction_uses_one_continuous_field(tmp_path):
 def test_current_reference_supports_free_affine_editing():
     runtime=_runtime()
     session=SLMSession(runtime=runtime)
-    localization=_attach_reference_localization(runtime)
+    localization=_attach_reference_localization(session)
     from dataclasses import replace
     diagnostics=dict(localization.diagnostics)
     diagnostics.update({
@@ -1311,7 +1320,7 @@ def test_current_reference_supports_free_affine_editing():
 def test_global_fit_can_use_continuous_correction_model():
     runtime=_runtime()
     session=SLMSession(runtime=runtime)
-    localization=_attach_reference_localization(runtime)
+    localization=_attach_reference_localization(session)
     from dataclasses import replace
     diagnostics=dict(localization.diagnostics)
     diagnostics.update({
@@ -1341,7 +1350,7 @@ def test_global_fit_can_use_continuous_correction_model():
 def test_manual_position_transform_lifecycle_is_source_and_localization_bound():
     runtime=_runtime()
     session=SLMSession(runtime=runtime)
-    localization=_attach_reference_localization(runtime)
+    localization=_attach_reference_localization(session)
     from dataclasses import replace
     diagnostics=dict(localization.diagnostics)
     diagnostics.update({
@@ -1474,7 +1483,7 @@ def test_named_reference_uses_target_registration_before_correspondence_and_crop
     )
     _set_feedback_observation_planes(source_session,"Intermediate")
     _attach_reference_localization(
-        source_runtime,image_shape=(120,140),detector="cam488",pixel_size_um=0.10,
+        source_session,image_shape=(120,140),detector="cam488",pixel_size_um=0.10,
         crop_coord=(10,74,20,84),measured_shift=(2.0,-1.0),
     )
     reference=source_session.feedback.add_position_reference("sec_0","488 intermediate")
@@ -1487,7 +1496,7 @@ def test_named_reference_uses_target_registration_before_correspondence_and_crop
     )
     _set_feedback_observation_planes(current_session,"Intermediate")
     current_localization=_attach_reference_localization(
-        current_runtime,image_shape=(150,170),detector="cam405",pixel_size_um=0.20,
+        current_session,image_shape=(150,170),detector="cam405",pixel_size_um=0.20,
         crop_coord=(30,94,40,104),measured_shift=(0.0,0.0),
     )
     # Preview requires the normal accepted affine-localization diagnostics.
@@ -1575,7 +1584,7 @@ def test_named_reference_uses_source_registration_when_current_is_canonical(tmp_
     )
     _set_feedback_observation_planes(source_session,"Intermediate")
     _attach_reference_localization(
-        source_runtime,detector="cam405",pixel_size_um=0.12,
+        source_session,detector="cam405",pixel_size_um=0.12,
     )
     reference=source_session.feedback.add_position_reference("sec_0","405 intermediate")
     source_frame=_observation_frame_for_reference(reference)
@@ -1587,7 +1596,7 @@ def test_named_reference_uses_source_registration_when_current_is_canonical(tmp_
     )
     _set_feedback_observation_planes(current_session,"Intermediate")
     current_localization=_attach_reference_localization(
-        current_runtime,detector="cam488",pixel_size_um=0.12,
+        current_session,detector="cam488",pixel_size_um=0.12,
     )
     current_frame=_current_observation_frame(current_session)
 
@@ -1629,7 +1638,7 @@ def test_named_reference_projects_between_two_registered_frames_with_polynomial(
         observation_registration_store=registrations,
     )
     _set_feedback_observation_planes(source_session,"Intermediate")
-    _attach_reference_localization(source_runtime,detector="camA",pixel_size_um=0.1)
+    _attach_reference_localization(source_session,detector="camA",pixel_size_um=0.1)
     reference=source_session.feedback.add_position_reference("sec_0","source")
     source_frame=_observation_frame_for_reference(reference)
 
@@ -1640,7 +1649,7 @@ def test_named_reference_projects_between_two_registered_frames_with_polynomial(
     )
     _set_feedback_observation_planes(target_session,"Intermediate")
     target_localization=_attach_reference_localization(
-        target_runtime,detector="camB",pixel_size_um=0.1,
+        target_session,detector="camB",pixel_size_um=0.1,
     )
     target_frame=_current_observation_frame(target_session)
     canonical=ObservationFrame(
@@ -1708,7 +1717,7 @@ def test_position_reference_presentation_resolves_reference_once(tmp_path):
     )
     _set_feedback_observation_planes(session,"sample")
     from dataclasses import replace
-    localization=_attach_reference_localization(runtime)
+    localization=_attach_reference_localization(session)
     diagnostics=dict(localization.diagnostics)
     diagnostics.update({
         "affine_linear":((32.0,0.0),(0.0,32.0)),
@@ -1755,7 +1764,7 @@ def test_same_native_section_reference_bypasses_registration_round_trip(tmp_path
         observation_registration_store=registrations,
     )
     _set_feedback_observation_planes(session,"Intermediate")
-    localization=_attach_reference_localization(runtime,detector="cam",pixel_size_um=0.1)
+    localization=_attach_reference_localization(session,detector="cam",pixel_size_um=0.1)
     reference=session.feedback.add_position_reference("sec_0","same")
     frame=_current_observation_frame(session)
 
@@ -1794,7 +1803,7 @@ def test_named_reference_without_registration_keeps_legacy_detector_checks(tmp_p
         observation_registration_store=registrations,
     )
     _set_feedback_observation_planes(source_session,"Intermediate")
-    _attach_reference_localization(source_runtime,detector="camA")
+    _attach_reference_localization(source_session,detector="camA")
     source_session.feedback.add_position_reference("sec_0","source")
 
     target_runtime=_runtime(serial="SER-B")
@@ -1803,7 +1812,7 @@ def test_named_reference_without_registration_keeps_legacy_detector_checks(tmp_p
         observation_registration_store=registrations,
     )
     _set_feedback_observation_planes(target_session,"Intermediate")
-    _attach_reference_localization(target_runtime,detector="camB")
+    _attach_reference_localization(target_session,detector="camB")
     target_session.feedback.set_position_reference(
         "sec_0",mode="reference",reference_name="source",
     )
@@ -1826,7 +1835,7 @@ def test_identity_registration_preserves_named_reference_coordinates(tmp_path):
         observation_registration_store=registrations,
     )
     _set_feedback_observation_planes(source_session,"Intermediate")
-    source_localization=_attach_reference_localization(source_runtime,detector="cam")
+    source_localization=_attach_reference_localization(source_session,detector="cam")
     reference=source_session.feedback.add_position_reference("sec_0","identity")
     source_frame=_observation_frame_for_reference(reference)
 
@@ -1836,7 +1845,7 @@ def test_identity_registration_preserves_named_reference_coordinates(tmp_path):
         observation_registration_store=registrations,
     )
     _set_feedback_observation_planes(target_session,"Intermediate")
-    target_localization=_attach_reference_localization(target_runtime,detector="cam")
+    target_localization=_attach_reference_localization(target_session,detector="cam")
     target_frame=_current_observation_frame(target_session)
 
     points=np.array([[5.,35.,5.,35.],[10.,10.,40.,40.]])
@@ -1872,7 +1881,7 @@ def test_position_reference_changes_use_narrow_refresh_callback(tmp_path):
         ),
     )
     _set_feedback_observation_planes(session,"sample")
-    _attach_reference_localization(runtime)
+    _attach_reference_localization(session)
     section_refreshes.clear()
     reference_refreshes.clear()
 
@@ -1930,7 +1939,7 @@ def test_shared_position_reference_store_notifies_each_session_narrowly(tmp_path
     )
     _set_feedback_observation_planes(session_a,"sample")
     _set_feedback_observation_planes(session_b,"sample")
-    _attach_reference_localization(runtime_a)
+    _attach_reference_localization(session_a)
     section_refreshes_a.clear(); section_refreshes_b.clear()
     refreshes_a.clear(); refreshes_b.clear()
 

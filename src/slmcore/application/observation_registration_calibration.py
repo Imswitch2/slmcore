@@ -344,7 +344,7 @@ class ObservationRegistrationCalibrationService:
         self._require_section(section)
         if self.session.feedback.active_observation_plane(section)!=plane:
             return None
-        inspection=self.session.runtime.get_section_feedback_inspection(section)
+        inspection=self.session.feedback.feedback_inspection(section)
         measurement=inspection.measurement
         if measurement is None or measurement.localization is None:
             return None

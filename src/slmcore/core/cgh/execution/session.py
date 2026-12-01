@@ -99,6 +99,7 @@ class CGHSession:
         self._intensity_params = _default_values(INTENSITY_ANALYSIS_PARAMS)
         self._position_params = _default_values(POSITION_CORRECTION_PARAMS)
         self._localization_reference = None
+        self._localization_reference_context = None
         self._position_correction: PositionCorrection | None = None
         self._fov_mapping_correction: FOVMappingCorrection | None = None
         self._position_reference_round: CGHRound | None = None
@@ -153,6 +154,7 @@ class CGHSession:
         candidate._intensity_params = dict(self._intensity_params)
         candidate._position_params = dict(self._position_params)
         candidate._localization_reference = self._localization_reference
+        candidate._localization_reference_context = self._localization_reference_context
         candidate._position_correction = self._position_correction
         candidate._fov_mapping_correction = self._fov_mapping_correction
         candidate._position_reference_round = self._position_reference_round
@@ -601,6 +603,7 @@ class CGHSession:
             previous_localization_available=(
                 self._localization_reference is not None
             ),
+            previous_localization_context=self._localization_reference_context,
             localization_matched_count=matched,
             localization_inferred_count=inferred,
             localization_total_count=total,
@@ -629,6 +632,7 @@ class CGHSession:
             ),
             position_correction=self._position_correction,
             position_active=self._position_active,
+            current_evaluation=None if not self._rounds else self._rounds[-1].evaluation,
         )
 
     def session_inspection(
@@ -680,9 +684,12 @@ class CGHSession:
         measurement: ImageMeasurement,
     ) -> None:
         self._require_current_round_for_feedback(state,context)
-        self._discard_pending_feedback_adaptation()
         if not isinstance(measurement,ImageMeasurement):
             raise TypeError("measurement must be an ImageMeasurement")
+        self._discard_pending_feedback_adaptation()
+        if not self._reuse_context_matches(measurement):
+            self._localization_reference = None
+            self._localization_reference_context = None
         self._set_current_round_evaluation(
             RoundEvaluation(
                 index=self._current_round_index,
@@ -693,8 +700,7 @@ class CGHSession:
     def clear_feedback_measurement(self) -> bool:
         """Clear only the current round measurement/localization analysis.
 
-        Historical rounds and generated/adapted target state are preserved. This
-        is used when the observation context changes without changing the CGH.
+        Historical rounds and generated/adapted target state are preserved.
         """
         if not self._rounds or self._rounds[-1].evaluation is None:
             return False
@@ -946,7 +952,17 @@ class CGHSession:
             )
         )
         self._localization_reference = localization
+        self._localization_reference_context = measurement.acquisition.localization_reuse_context
         return localization
+
+    def _reuse_context_matches(self, acquisition):
+        old = self._localization_reference_context
+        new = acquisition.localization_reuse_context
+        if old is None or old[:3] != new[:3] or old[4] != new[4]:
+            return False
+        if old[3] is None or new[3] is None:
+            return old[3] == new[3]
+        return bool(np.isclose(old[3],new[3],rtol=1e-6,atol=0.0))
 
     def reuse_feedback_localization(
         self,state: CGHState,context: SectionContext,
@@ -954,9 +970,8 @@ class CGHSession:
         target = self._current_round_target(state,context)
         self._require_any_feedback_capability(state)
         measurement = self._require_current_measurement()
-        self._discard_pending_feedback_adaptation()
-        if self._localization_reference is None:
-            raise RuntimeError("No previous localization is available to reuse")
+        if self._localization_reference is None or not self._reuse_context_matches(measurement.acquisition):
+            raise RuntimeError("No compatible previous localization is available to reuse")
 
         localization = reuse_localization(
             measurement.acquisition,
@@ -973,6 +988,7 @@ class CGHSession:
             raise RuntimeError(
                 "Previous localization does not match the target lattice"
             )
+        self._discard_pending_feedback_adaptation()
         self._set_current_round_evaluation(
             RoundEvaluation(
                 index=self._current_round_index,
@@ -985,6 +1001,7 @@ class CGHSession:
             )
         )
         self._localization_reference = localization
+        self._localization_reference_context = measurement.acquisition.localization_reuse_context
         return localization
 
     def localize_feedback(self,state: CGHState,context: SectionContext):
@@ -1288,6 +1305,7 @@ class CGHSession:
             self._applied = None
             self._prepared_request = None
             self._localization_reference = None
+            self._localization_reference_context = None
             self._position_correction = None
             self._position_reference_round = None
             self._position_active = False
@@ -1325,6 +1343,7 @@ class CGHSession:
                 self._position_active = False
                 self._applied = None
                 self._localization_reference = None
+                self._localization_reference_context = None
                 self._intensity_params = _default_values(
                     INTENSITY_ANALYSIS_PARAMS
                 )
@@ -1387,6 +1406,7 @@ class CGHSession:
                         ),
                     )
                 )
+                self._localization_reference_context = None
                 self._localization_reference = (
                     None if not self._rounds
                     else self._localization_from_round(self._rounds[-1])
@@ -1439,8 +1459,10 @@ class CGHSession:
         self,round_record: CGHRound,
     ) -> LocalizationResult | None:
         evaluation = round_record.evaluation
-        if evaluation is None or evaluation.measurement is None:
+        if evaluation is None or evaluation.measurement is None or evaluation.measurement.localization is None:
+            self._localization_reference_context = None
             return None
+        self._localization_reference_context = evaluation.measurement.acquisition.localization_reuse_context
         return evaluation.measurement.localization
 
     def _resolve_requested_target_state(
@@ -1898,6 +1920,7 @@ class CGHSession:
             base = self._rounds[0].with_evaluation(None)
             self._rounds = (base,)
         self._localization_reference = None
+        self._localization_reference_context = None
         self._prefer_previous_initialization = False
         self._requires_fresh_initialization = True
         return True
@@ -2147,6 +2170,7 @@ class CGHSession:
                 self._position_reference_round = None
                 self._position_active = False
                 self._localization_reference = None
+                self._localization_reference_context = None
                 applied_index = 0
             elif request.purpose is CGHPreparedPurpose.WORKING_ROUND:
                 working = self._working_round
@@ -2223,6 +2247,7 @@ class CGHSession:
         if self._applied is not None:
             self._applied = self._applied.orphaned()
         self._localization_reference = None
+        self._localization_reference_context = None
         self._prefer_previous_initialization = False
         self._requires_fresh_initialization = True
 

@@ -22,6 +22,7 @@ class FeedbackAdaptationService(FeedbackComponent):
         runtime_provider: Callable[[], "SLMRuntime"],
         callbacks_provider: Callable[[], "SLMFeedbackCallbacks"],
         editor_writes_allowed: Callable[[], bool],
+        feedback_context=None,
         cancel_cgh: Callable[[str],None],
         feedback_orientation: Callable[[str],Any],
         resolve_position_reference: Callable[[str],tuple[Any,dict[str,Any]]],
@@ -30,6 +31,7 @@ class FeedbackAdaptationService(FeedbackComponent):
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=feedback_context,
         )
         self._cancel_cgh = cancel_cgh
         self._feedback_orientation = feedback_orientation
@@ -43,6 +45,7 @@ class FeedbackAdaptationService(FeedbackComponent):
             lambda runtime:runtime.apply_section_intensity_feedback(section_key),
             "Applying intensity feedback failed",
             raise_errors=raise_errors,
+            require_measurement=True,
         )
 
     def reset_intensity_feedback(self,section_key: str) -> tuple[bool,SectionStateTransition | None]:
@@ -55,9 +58,12 @@ class FeedbackAdaptationService(FeedbackComponent):
     def apply_position_correction(
         self,section_key: str,*,reset_intensity: bool=False,
     ) -> tuple[bool,SectionStateTransition | None]:
-        reference_positions,reference_metadata = self._resolve_position_reference_callback(
-            section_key
-        )
+        try:
+            self._require_compatible_measurement(section_key)
+            reference_positions,reference_metadata = self._resolve_position_reference_callback(section_key)
+        except Exception as error:
+            self._error("Applying position correction failed",error)
+            return False,None
         return self._apply_resolution_operation(
             section_key,
             lambda runtime:runtime.apply_section_position_correction(
@@ -98,12 +104,21 @@ class FeedbackAdaptationService(FeedbackComponent):
         error_title: str,
         *,
         raise_errors: bool=False,
+        require_measurement: bool=False,
     ) -> tuple[bool,SectionStateTransition | None]:
         if not self._editor_writes_allowed():
             if raise_errors:
                 raise RuntimeError(
                     "Feedback changes are unavailable in Fast Config mode"
                 )
+            return False,None
+        try:
+            if require_measurement:
+                self._require_compatible_measurement(section_key)
+        except Exception as error:
+            if raise_errors:
+                raise
+            self._error(error_title,error)
             return False,None
         self._cancel_cgh(section_key)
         try:

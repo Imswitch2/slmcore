@@ -23,6 +23,7 @@ class GeometryOrientationFeedbackService(FeedbackComponent):
         runtime_provider: Callable[[], "SLMRuntime"],
         callbacks_provider: Callable[[], "SLMFeedbackCallbacks"],
         editor_writes_allowed: Callable[[], bool],
+        feedback_context=None,
         active_feedback_plane: Callable[[str],str | None],
         update_committed_analysis: Callable[[str,LocalizationResult | None],None],
         observation_geometry: "ObservationGeometryService | None"=None,
@@ -31,6 +32,7 @@ class GeometryOrientationFeedbackService(FeedbackComponent):
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=feedback_context,
         )
         self._active_feedback_plane_provider = active_feedback_plane
         self._update_committed_analysis_callback = update_committed_analysis
@@ -70,7 +72,7 @@ class GeometryOrientationFeedbackService(FeedbackComponent):
         """Refresh committed feedback analysis when authoritative geometry changes."""
         for section_key in tuple(self._runtime.section_keys):
             section=str(section_key)
-            if self._runtime.get_section_feedback_status(section).localization_available:
+            if self._feedback_status(section).localization_available:
                 self._update_committed_analysis_callback(section,None)
             self._feedback_state_changed(section)
 

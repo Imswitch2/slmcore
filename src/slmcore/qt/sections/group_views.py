@@ -989,12 +989,12 @@ class CghGroupView(BaseGroupView):
             return "No measurement session information is available."
 
         lines = [
-            "Measurement: acquired"
-            if status.acquisition_available else "Measurement: none",
+            "Stored measurement: acquired"
+            if status.acquisition_available else "Stored measurement: none",
         ]
         if status.localization_available:
             lines.append(
-                "Localization: %d/%d matched" % (
+                "Stored localization: %d/%d matched" % (
                     status.localization_matched_count,
                     status.localization_total_count,
                 )
@@ -1018,7 +1018,7 @@ class CghGroupView(BaseGroupView):
                     % status.localization_rms_residual_px
                 )
         else:
-            lines.append("Localization: none")
+            lines.append("Stored localization: none")
         lines.append("Intensity rounds: %d" % status.intensity_count)
         lines.append(
             "Position correction: %s"

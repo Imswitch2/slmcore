@@ -449,6 +449,7 @@ def _attach_feedback_reference_localization(session,workspace,section_key):
         image=np.zeros((64,80),dtype=np.float64),
         source="cam",detector="cam",pixel_size_um=0.1,
     )
+    measurement=session.feedback_service.context.capture().normalize(measurement)
     runtime.set_section_feedback_measurement(section_key,measurement)
     parameters=dict(runtime.get_section_feedback_status(section_key).localization_params)
     expected=np.array(
@@ -806,5 +807,64 @@ def test_workspace_coordinator_dispose_is_idempotent_and_unhooks_sessions(tmp_pa
         workspace.position_reference_store.add(_reference("after dispose"))
     finally:
         group.remove_session("slm_a"); group.remove_session("slm_b")
+        first.dispose(); second.dispose()
+        first_panel.deleteLater(); second_panel.deleteLater()
+
+
+def test_shared_plane_selector_from_either_slm_and_hidden_window(tmp_path,monkeypatch):
+    app=_app()
+    workspace,group,coordinator,first,first_panel,second,second_panel=_two_session_workspace(tmp_path)
+    try:
+        workspace.observation_plane_store.add(ObservationPlaneDefinition(name='P1'))
+        workspace.observation_plane_store.add(ObservationPlaneDefinition(name='P2'))
+        assert first.observation_plane_service is second.observation_plane_service
+        events=[]
+        group.sigMeasurementObservationPlaneChanged.connect(events.append)
+        first_key=first.runtime.section_keys[0]
+        second_key=second.runtime.section_keys[-1]
+        first.open_measurements(first_key)
+        second.open_measurements(second_key)
+        app.processEvents()
+        a=first._feedback.window(first_key)
+        b=second._feedback.window(second_key)
+        assert a is not None and b is not None
+        def forbidden(*args,**kwargs):
+            pytest.fail('A plane change must not rebuild a runtime or full section view')
+        for session in (first,second):
+            monkeypatch.setattr(session,'synchronize_section',forbidden)
+            monkeypatch.setattr(session.runtime,'get_section_cgh_session_inspection',forbidden)
+            monkeypatch.setattr(session.runtime,'clear_section_feedback_measurement',forbidden)
+        a.observation_plane_combo.setCurrentIndex(a.observation_plane_combo.findData('P2'))
+        app.processEvents()
+        assert group.get_measurement_observation_plane()=='P2'
+        assert b.observation_plane_combo.currentData()=='P2'
+        assert events==['P2']
+        a.hide()
+        b.observation_plane_combo.setCurrentIndex(b.observation_plane_combo.findData('P1'))
+        assert group.get_measurement_observation_plane()=='P1'
+        assert a.observation_plane_combo.currentData()=='P2'
+        a.show()
+        app.processEvents()
+        assert a.observation_plane_combo.currentData()=='P1'
+        assert events==['P2','P1']
+    finally:
+        _dispose(group,coordinator,(first,first_panel),(second,second_panel))
+
+
+def test_group_rejects_an_independent_observation_service(tmp_path):
+    _app()
+    from slmcore.qt import SLMQtSessionFactory,SLMQtSessionGroup
+    workspace=SLMWorkspace(tmp_path)
+    first,first_panel=_session(SLMQtSessionFactory(workspace=workspace),'a','A','A')
+    second,second_panel=_session(SLMQtSessionFactory(workspace=workspace),'b','B','B')
+    group=SLMQtSessionGroup()
+    try:
+        assert first.observation_plane_service is not second.observation_plane_service
+        group.add_session(first)
+        with pytest.raises(ValueError,match='share one'):
+            group.add_session(second)
+        assert group.session_keys==('a',)
+    finally:
+        group.dispose()
         first.dispose(); second.dispose()
         first_panel.deleteLater(); second_panel.deleteLater()

@@ -52,12 +52,13 @@ class ObservationPlaneStore:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / _FILENAME
         self._listeners: list[Callable[[], None]] = []
+        self._validators = []
         self._definitions: dict[str, ObservationPlaneDefinition] = {}
         self.reload()
 
     def reload(self) -> None:
         if not self.path.is_file():
-            self._definitions = {}
+            self._replace_loaded({})
             return
         with self.path.open("r", encoding="utf-8") as file:
             payload = json.load(file)
@@ -69,7 +70,21 @@ class ObservationPlaneStore:
             if definition.name in definitions:
                 raise ValueError(f'Observation plane "{definition.name}" is duplicated')
             definitions[definition.name] = definition
+        self._replace_loaded(definitions)
+
+    def _replace_loaded(self, definitions):
+        for callback in tuple(self._validators):
+            callback(definitions)
         self._definitions = definitions
+        for callback in tuple(self._listeners):
+            callback()
+
+    def add_validator(self, callback):
+        self._validators.append(callback)
+
+    def remove_validator(self, callback):
+        if callback in self._validators:
+            self._validators.remove(callback)
 
     def list(self) -> tuple[ObservationPlaneDefinition, ...]:
         return tuple(self._definitions.values())
@@ -82,7 +97,7 @@ class ObservationPlaneStore:
             raise KeyError(f'Observation plane "{key}" is not defined.') from error
 
     def add(self, definition: ObservationPlaneDefinition) -> ObservationPlaneDefinition:
-        value = _coerce_definition(definition)
+        value = replace(_coerce_definition(definition), created_at=datetime.now().isoformat(timespec="microseconds"))
         if value.name in self._definitions:
             raise ValueError(f'Observation plane "{value.name}" already exists.')
         updated = dict(self._definitions)
@@ -95,6 +110,8 @@ class ObservationPlaneStore:
         if "name" in changes and str(changes["name"]).strip() != current.name:
             raise ValueError("Renaming observation planes is not supported")
         changes.pop("name", None)
+        if "created_at" in changes and changes.pop("created_at") != current.created_at:
+            raise ValueError("Observation plane identity cannot be changed")
         value = replace(current, **changes)
         updated = dict(self._definitions)
         updated[current.name] = value
@@ -119,6 +136,8 @@ class ObservationPlaneStore:
             pass
 
     def _commit(self, definitions: dict[str, ObservationPlaneDefinition]) -> None:
+        for callback in tuple(self._validators):
+            callback(definitions)
         payload = {
             "version": _VERSION,
             "observation_planes": [asdict(item) for item in definitions.values()],

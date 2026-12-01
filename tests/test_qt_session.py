@@ -351,7 +351,7 @@ def test_public_measurement_observation_api_tracks_manual_and_host_selection(tmp
     runtime,collection,session,_uploads = _session(observation_plane_store=store)
     selection_events = []
     session.sigMeasurementObservationPlaneChanged.connect(
-        lambda section,plane:selection_events.append((section,plane))
+        selection_events.append
     )
     before = np.array(runtime.artifacts.eightbit,copy=True)
 
@@ -362,7 +362,7 @@ def test_public_measurement_observation_api_tracks_manual_and_host_selection(tmp
         assert session.get_measurement_observation_plane("sec_0") is None
         assert session.select_measurement_observation_plane("sec_0","Intermediate")
         assert session.get_measurement_observation_plane("sec_0") == "Intermediate"
-        assert selection_events == [("sec_0","Intermediate")]
+        assert selection_events == ["Intermediate"]
 
         # Selecting the same plane and unrelated feedback refreshes are silent.
         assert not session.select_measurement_observation_plane("sec_0","Intermediate")
@@ -371,14 +371,14 @@ def test_public_measurement_observation_api_tracks_manual_and_host_selection(tmp
 
         # CGH window selection uses the same underlying feedback service.
         assert session.feedback_service.select_observation_plane("sec_0","Sample")
-        assert selection_events[-1] == ("sec_0","Sample")
+        assert selection_events[-1] == "Sample"
         assert session.get_measurement_observation_plane("sec_0") == "Sample"
 
         with pytest.raises(KeyError):
             session.select_measurement_observation_plane("missing","Sample")
         with pytest.raises(KeyError):
             session.select_measurement_observation_plane("sec_0","Unknown")
-        assert selection_events[-1] == ("sec_0","Sample")
+        assert selection_events[-1] == "Sample"
 
         np.testing.assert_array_equal(runtime.artifacts.eightbit,before)
     finally:
@@ -386,7 +386,7 @@ def test_public_measurement_observation_api_tracks_manual_and_host_selection(tmp
         collection.deleteLater()
 
 
-def test_public_measurement_observation_api_rejects_fast_config(tmp_path):
+def test_public_measurement_observation_api_allows_fast_config(tmp_path):
     from slmcore.workspace.observation_plane_store import (
         ObservationPlaneDefinition,ObservationPlaneStore,
     )
@@ -395,14 +395,15 @@ def test_public_measurement_observation_api_rejects_fast_config(tmp_path):
     _app()
     store=ObservationPlaneStore(tmp_path)
     store.add(ObservationPlaneDefinition(name="Intermediate"))
+    store.add(ObservationPlaneDefinition(name="Sample"))
     _runtime_value,collection,session,_uploads = _session(observation_plane_store=store)
     try:
-        # Direct service selection enforces Editor mode; public API must not
-        # circumvent it, even when selection is a no-op.
         session._application_session._control_mode = SLMControlMode.FAST_CONFIG
-        assert session.get_measurement_observation_plane("sec_0") == "Intermediate"
-        with pytest.raises(RuntimeError,match="Fast Config"):
-            session.select_measurement_observation_plane("sec_0","Intermediate")
+        before = _runtime_value.artifacts.eightbit.copy()
+        assert session.select_measurement_observation_plane("sec_0","Intermediate")
+        assert not session.select_measurement_observation_plane("sec_0","Intermediate")
+        assert session.select_measurement_observation_plane("sec_0","Sample")
+        np.testing.assert_array_equal(_runtime_value.artifacts.eightbit,before)
     finally:
         session._application_session._control_mode = SLMControlMode.EDITOR
         session.dispose()

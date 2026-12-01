@@ -60,7 +60,8 @@ class SLMQtSession(QtCore.QObject):
     sigHostParametersChanged = QtCore.Signal(str,object)
     sigHostParameterOperationFailed = QtCore.Signal(str,object)
     # Feedback measurement context, not calibration inspection or the optical state.
-    sigMeasurementObservationPlaneChanged = QtCore.Signal(str,object)
+    sigMeasurementObservationPlaneChanged = QtCore.Signal(object)
+    sigObservationPlaneCatalogChanged = QtCore.Signal()
     # Emitted only after a config-load commit; outcome describes partial failures.
     # Frame publication/upload may still follow this notification.
     sigConfigurationLoaded = QtCore.Signal(object)
@@ -98,14 +99,6 @@ class SLMQtSession(QtCore.QObject):
         self._control_mode_available = True
         self._runtime_replacement_state = None
         self.host_parameters = QtHostParameterFacade(self)
-        # A feedback-state refresh covers more than plane selection. Track the
-        # selected plane so the public signal is emitted only for real changes,
-        # including changes made in the CGH feedback window.
-        self._measurement_plane_snapshot = {
-            key:application_session.feedback.active_observation_plane(key)
-            for key in runtime.section_keys
-        }
-
         callbacks = SLMSessionCallbacks(
             on_frame_changed=self.sigFrameChanged.emit,
             on_transition_committed=self._on_application_transition_committed,
@@ -148,6 +141,8 @@ class SLMQtSession(QtCore.QObject):
         self._application_session.set_measurement_dispatcher(self._measurements)
         self._geometry_calibration = GeometryCalibrationCoordinator(self,parent=self)
         self._feedback = FeedbackCoordinator(self)
+        self.observation_plane_service.subscribe_selection_changed(self._emit_observation_selection)
+        self.observation_plane_service.subscribe_catalog_changed(self._emit_observation_catalog)
         self._application_session.observation_registration_calibration.set_localization_requester(
             self._feedback.open_window
         )
@@ -204,6 +199,12 @@ class SLMQtSession(QtCore.QObject):
     def observation_plane_service(self):
         return self._application_session.observation_planes
 
+    def _emit_observation_selection(self, plane):
+        self.sigMeasurementObservationPlaneChanged.emit(plane)
+
+    def _emit_observation_catalog(self):
+        self.sigObservationPlaneCatalogChanged.emit()
+
     def _require_measurement_plane_owner(self,section_key: str | None=None) -> None:
         """Keep host observation-context access on the owning Qt thread."""
         self._require_active()
@@ -230,9 +231,9 @@ class SLMQtSession(QtCore.QObject):
         """Select feedback measurement context without touching optics or CGH.
 
         Uses the same application service as the CGH feedback window. Its
-        existing validation and Fast Config restriction remain authoritative.
-        Returns False on a no-op. Changing the selection emits
-        ``sigMeasurementObservationPlaneChanged`` via the feedback callback.
+        selection is shared, including in Fast Config mode.
+        Returns False on a no-op. A genuine change emits the global
+        ``sigMeasurementObservationPlaneChanged(plane)`` signal.
         """
         self._require_measurement_plane_owner(section_key)
         return self.feedback_service.select_observation_plane(
@@ -860,10 +861,6 @@ class SLMQtSession(QtCore.QObject):
         self._calibration.runtime_replaced()
         self._section_settings.runtime_replaced()
         old_binding.deleteLater()
-        self._measurement_plane_snapshot = {
-            key:self.feedback_service.active_observation_plane(key)
-            for key in runtime.section_keys
-        }
         self.synchronize_all_sections()
 
     def _on_application_config_committed(
@@ -1076,14 +1073,6 @@ class SLMQtSession(QtCore.QObject):
             self._configuration.schedule_dirty_refresh()
 
     def _on_feedback_state_changed(self,section_key: str) -> None:
-        # Both manual selection in the feedback window and public host
-        # selection use this callback. Other feedback updates must not emit
-        # misleading observation-plane events.
-        current = self.feedback_service.active_observation_plane(section_key)
-        previous = self._measurement_plane_snapshot.get(section_key)
-        if current != previous:
-            self._measurement_plane_snapshot[section_key] = current
-            self.sigMeasurementObservationPlaneChanged.emit(section_key,current)
         self.synchronize_feedback_state(section_key)
 
     def _on_position_reference_changed(self,section_key: str) -> None:
@@ -1388,6 +1377,8 @@ class SLMQtSession(QtCore.QObject):
     def dispose(self) -> None:
         if self._disposed:
             return
+        self.observation_plane_service.unsubscribe_selection_changed(self._emit_observation_selection)
+        self.observation_plane_service.unsubscribe_catalog_changed(self._emit_observation_catalog)
         self._disconnect_panel()
         self._configuration.dispose()
         self._section_settings.dispose()

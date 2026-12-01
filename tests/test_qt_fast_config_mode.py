@@ -33,16 +33,16 @@ def _setup(key="slm",serial="SER123"):
     )
 
 
-def _create_session(tmp_path,key="slm",serial="SER123"):
+def _create_session(tmp_path,key="slm",serial="SER123",*,workspace=None,observation_plane_service=None):
     _app()
     from slmcore.qt import SLMQtSessionFactory
 
     device = MockSLMDeviceProvider()
     setup = _setup(key,serial)
-    workspace = SLMWorkspace(tmp_path)
+    workspace = workspace or SLMWorkspace(tmp_path)
     store = workspace.config_store(setup.identity,DEFAULT_REGISTRIES)
     session,panel = SLMQtSessionFactory(
-        workspace=workspace,
+        workspace=workspace,observation_plane_service=observation_plane_service,
     ).create(
         definition=setup,
         host_services=SLMHostServices(device=device),
@@ -206,8 +206,9 @@ def test_session_group_is_optional_and_rolls_back_failed_mode_change(tmp_path,mo
     _app()
     from slmcore.qt import SLMControlMode,SLMQtSessionGroup
 
-    session_a,panel_a,_device_a,store_a = _create_session(tmp_path / "a","a","A")
-    session_b,panel_b,_device_b,store_b = _create_session(tmp_path / "b","b","B")
+    workspace=SLMWorkspace(tmp_path)
+    session_a,panel_a,_device_a,store_a = _create_session(tmp_path / "a","a","A",workspace=workspace)
+    session_b,panel_b,_device_b,store_b = _create_session(tmp_path / "b","b","B",workspace=workspace,observation_plane_service=session_a.observation_plane_service)
     group = SLMQtSessionGroup()
     try:
         path_a = _save_compiled(session_a,store_a,"a.h5",11)
@@ -242,8 +243,9 @@ def test_session_group_catalog_resolves_explicit_section_addresses(tmp_path):
     from slmcore import SLMSectionAddress
     from slmcore.qt import SLMQtSessionGroup
 
-    session_a,panel_a,_device_a,_store_a = _create_session(tmp_path / "a","a","A")
-    session_b,panel_b,_device_b,_store_b = _create_session(tmp_path / "b","b","B")
+    workspace=SLMWorkspace(tmp_path)
+    session_a,panel_a,_device_a,_store_a = _create_session(tmp_path / "a","a","A",workspace=workspace)
+    session_b,panel_b,_device_b,_store_b = _create_session(tmp_path / "b","b","B",workspace=workspace,observation_plane_service=session_a.observation_plane_service)
     group = SLMQtSessionGroup()
     added = []
     removed = []

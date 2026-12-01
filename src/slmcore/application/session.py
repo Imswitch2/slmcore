@@ -124,6 +124,7 @@ class SLMSession:
         geometry_orientation_calibration_store: SLMGeometryOrientationCalibrationStore | None=None,
         observation_registration_store: ObservationRegistrationStore | None=None,
         observation_plane_store: ObservationPlaneStore | None=None,
+        observation_plane_service: ObservationPlaneService | None=None,
         startup_preferences: StartupPreferencesState | None=None,
         parameter_policy_store: ParameterPolicyStore | None=None,
         display_name: str="",
@@ -163,7 +164,10 @@ class SLMSession:
         self.host_parameters = HostParameterService(self)
         self.parameter_policies.subscribe(self.host_parameters.policy_changed)
 
-        self.observation_planes = ObservationPlaneService(observation_plane_store)
+        if observation_plane_service is not None and observation_plane_store is not None and observation_plane_service.store is not observation_plane_store:
+            raise ValueError("Conflicting observation plane store and service")
+        self._owns_observation_planes = observation_plane_service is None
+        self.observation_planes = observation_plane_service or ObservationPlaneService(observation_plane_store)
         self.mappings = MappingService(
             mapping_store,fov_mapping_correction_store,lambda:self.runtime.identity,
         )
@@ -1341,6 +1345,8 @@ class SLMSession:
             return
         self.parameter_policies.unsubscribe(self.host_parameters.policy_changed)
         self.feedback.dispose()
+        if self._owns_observation_planes:
+            self.observation_planes.dispose()
         self.fov_mapping_runtime.dispose()
         self.calibration.dispose()
         self.geometry_calibration.dispose()

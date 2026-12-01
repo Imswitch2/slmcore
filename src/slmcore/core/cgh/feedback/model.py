@@ -251,6 +251,7 @@ class FeedbackInspection:
     intensity_rounds: tuple[RoundEvaluation, ...]
     position_correction: PositionCorrection | None
     position_active: bool
+    current_evaluation: RoundEvaluation | None = None
 
     def __post_init__(self) -> None:
         evaluations = tuple(self.intensity_rounds or ())
@@ -309,6 +310,7 @@ class FeedbackStatus:
     # Localization workflow/summary fields. These are intentionally status
     # metadata rather than localization parameters.
     previous_localization_available: bool = False
+    previous_localization_context: tuple | None = None
     localization_matched_count: int = 0
     localization_inferred_count: int = 0
     localization_total_count: int = 0

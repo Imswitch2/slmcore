@@ -65,7 +65,7 @@ def _current_resolution(runtime,section_key):
 
 
 def _attach_localized_measurement(
-    runtime,section_key,powers=(1.0,1.0,1.0,1.0),
+    runtime,section_key,powers=(1.0,1.0,1.0,1.0),*,metadata=None,
 ):
     resolution = _current_resolution(runtime,section_key)
     n_spots = int(resolution.lattice_indices.shape[1])
@@ -77,7 +77,7 @@ def _attach_localized_measurement(
     for (x,y),power in zip(expected.T,tuple(powers)[:n_spots]):
         image[int(y),int(x)] = float(power)
 
-    measurement = ImageMeasurement(image=image,source="test")
+    measurement = ImageMeasurement(image=image,source="test",metadata=metadata or {})
     runtime.set_section_feedback_measurement(section_key,measurement)
     params = dict(
         runtime.get_section_feedback_status(section_key).localization_params
@@ -1214,3 +1214,44 @@ def test_reference_refresh_does_not_reapply_localization_background():
     finally:
         window.close()
         window.deleteLater()
+
+
+def test_shared_plane_projection_hides_latest_evaluation_and_restores_it(tmp_path,monkeypatch):
+    from slmcore import SLMSession
+    from slmcore.workspace import ObservationPlaneDefinition,ObservationPlaneStore
+    runtime,section_key=_runtime()
+    _commit_job(runtime,section_key)
+    store=ObservationPlaneStore(tmp_path)
+    store.add(ObservationPlaneDefinition(name="P1"))
+    store.add(ObservationPlaneDefinition(name="P2"))
+    session=SLMSession(runtime=runtime,observation_plane_store=store)
+    session.observation_planes.select("P1")
+    _attach_localized_measurement(runtime,section_key,metadata=session.feedback.context.capture().metadata)
+    _QtWidgets,window=_window(runtime,section_key)
+    try:
+        raw=session.feedback.current_measurement(section_key)
+        assert window.measurement_view.measurement.measurement_id==raw.acquisition.measurement_id
+        assert window.measurement_view.committed_result is not None
+        def forbidden(*args,**kwargs):
+            pytest.fail("Selection must not redraw historical inspection or propagation")
+        monkeypatch.setattr(window.inspect_view,"set_round",forbidden)
+        monkeypatch.setattr(window,"_refresh_selected_propagation",forbidden)
+        def refresh():
+            window.refresh_observation_context(session.feedback.feedback_status(section_key),
+                session.feedback.feedback_inspection(section_key),{},
+                is_compatible=session.feedback.context.is_compatible)
+        session.observation_planes.select("P2")
+        refresh()
+        assert window.measurement_view.measurement is None
+        assert window.measurement_view.committed_result is None
+        assert not window.intensity_apply_button.isEnabled()
+        assert runtime.get_section_feedback_inspection(section_key).measurement is raw
+        session.observation_planes.select("P1")
+        refresh()
+        assert window.measurement_view.measurement.measurement_id==raw.acquisition.measurement_id
+        assert window.measurement_view.committed_result is raw.localization
+        assert window.intensity_apply_button.isEnabled()
+    finally:
+        window.close()
+        window.deleteLater()
+        session.dispose()

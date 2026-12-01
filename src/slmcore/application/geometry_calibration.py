@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .feedback.context import AcquisitionContext
+
 from dataclasses import dataclass
 from typing import Any,Callable,Mapping,TYPE_CHECKING,TypedDict,cast
 
@@ -96,6 +98,7 @@ class GeometryCalibrationService:
         self.measurements=measurements
         self._workflows: dict[tuple[str,str],_GeometryCalibrationWorkflow]={}
         self._requests: dict[str,MeasurementRequest]={}
+        self._request_tokens={}
 
     def set_measurement_dispatcher(self,measurements: MeasurementDispatcher | None) -> None:
         if measurements is self.measurements:
@@ -261,6 +264,9 @@ class GeometryCalibrationService:
 
     def acquire(self,section_key: str,observation_plane_name: str,source: str,*,on_complete=None) -> None:
         self._require_editor_mode(); section,plane=self._key(section_key,observation_plane_name)
+        if self.observation_planes.active_plane != plane:
+            raise RuntimeError(f"Select {plane!r} as the active observation plane before acquisition.")
+        context=AcquisitionContext.capture(self.observation_planes)
         workflow=self._workflows.get((section,plane))
         if workflow is None or workflow.payload is None:
             raise RuntimeError("No geometry target has been computed. Click Compute target before acquiring an image.")
@@ -272,25 +278,43 @@ class GeometryCalibrationService:
         m=self.measurements
         if m is None or not m.available:
             raise RuntimeError("Live acquisition is unavailable because no measurement provider is connected. Connect a detector or load an image from file instead.")
+        token=object()
+        self._request_tokens[section]=token
         old=self._requests.pop(section,None)
         if old is not None:
             try: old.cancel()
             except Exception: pass
         workflow.detector_name=source
-        def success(measurement: ImageMeasurement):
+        def finish():
+            if self._request_tokens.get(section) is not token: return False
+            self._request_tokens.pop(section,None)
             self._requests.pop(section,None)
+            return True
+        def success(measurement: ImageMeasurement):
+            if not finish(): return
+            try:
+                if context.generation != self.observation_planes.selection_generation or self._workflows.get((section,plane)) is not workflow:
+                    raise RuntimeError("Observation context changed during acquisition")
+                measurement=context.normalize(measurement)
+            except Exception as error:
+                if on_complete: on_complete(False,error)
+                return
             workflow.measurement=measurement; workflow.localization=None
             workflow.localization_parameters=None; workflow.analysis=None
             workflow.detector_name=str(measurement.detector or source).strip() or None
             if on_complete: on_complete(True,None)
         def failure(error):
-            self._requests.pop(section,None)
+            if not finish(): return
             if on_complete: on_complete(False,error if isinstance(error,Exception) else RuntimeError(str(error)))
-        request=m.acquire(section,source,metadata={
-            "workflow":"geometry_orientation_calibration","observation_plane":plane,
-            "slm_key":self.session.runtime.identity.key,"section_key":section,
-        },on_result=success,on_error=failure)
-        if request.active:
+        try:
+            request=m.acquire(section,source,metadata={
+                "workflow":"geometry_orientation_calibration",**context.metadata,
+                "slm_key":self.session.runtime.identity.key,"section_key":section,
+            },on_result=success,on_error=failure)
+        except Exception as error:
+            failure(error)
+            raise
+        if self._request_tokens.get(section) is token and request.active:
             self._requests[section]=request
 
     def set_measurement(self,section_key: str,observation_plane_name: str,measurement: ImageMeasurement) -> None:
@@ -401,6 +425,7 @@ class GeometryCalibrationService:
             self._workflows.pop((section,self._require_plane(observation_plane_name)),None)
 
     def cancel_all(self) -> None:
+        self._request_tokens.clear()
         for request in tuple(self._requests.values()):
             try: request.cancel()
             except Exception: pass

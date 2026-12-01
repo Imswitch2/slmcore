@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any,Callable,Mapping,TYPE_CHECKING
 
 import numpy as np
@@ -28,6 +29,7 @@ class LocalizationService(FeedbackComponent):
         runtime_provider: Callable[[], "SLMRuntime"],
         callbacks_provider: Callable[[], "SLMFeedbackCallbacks"],
         editor_writes_allowed: Callable[[], bool],
+        feedback_context=None,
         feedback_orientation: Callable[[str],Any],
         update_committed_analysis: Callable[[str,LocalizationResult | None],None],
         refresh_editable_reference: Callable[[str,LocalizationResult],None],
@@ -37,6 +39,7 @@ class LocalizationService(FeedbackComponent):
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=feedback_context,
         )
         self._feedback_orientation = feedback_orientation
         self._update_committed_analysis_callback = update_committed_analysis
@@ -51,13 +54,11 @@ class LocalizationService(FeedbackComponent):
         reuse_previous_localization: bool=False,
     ) -> bool:
         self._require_editor_mode()
+        if self._feedback_context is not None:
+            measurement = self._feedback_context.capture().normalize(measurement)
         runtime = self._runtime
-        previous_available = bool(
-            runtime.get_section_feedback_status(
-                section_key
-            ).previous_localization_available
-        )
         runtime.set_section_feedback_measurement(section_key,measurement)
+        previous_available = bool(self._feedback_status(section_key).previous_localization_available)
         cgh_status = runtime.get_section_cgh_status(section_key)
         target_hints_allowed = cgh_status.result_state is CGHResultState.CURRENT
         context = (
@@ -88,11 +89,15 @@ class LocalizationService(FeedbackComponent):
     def localization_candidate(
         self,section_key: str,parameters: Mapping[str,Any],
     ) -> tuple[LocalizationResult,IntensityAnalysis | None]:
+        self._require_compatible_measurement(section_key)
         self.validate_target_hint_use(section_key,parameters)
         runtime = self._runtime
         candidate = runtime.compute_section_feedback_localization_candidate(
             section_key,parameters,
         )
+        if self._feedback_context is not None:
+            candidate = replace(candidate,diagnostics={**candidate.diagnostics,
+                "observation_selection_generation": self._feedback_context.observation_planes.selection_generation})
         metrics = None
         try:
             metrics = runtime.compute_section_feedback_intensity_analysis(
@@ -105,11 +110,24 @@ class LocalizationService(FeedbackComponent):
             )
         return candidate,metrics
 
+    def _validate_candidate(self, section_key, localization):
+        measurement = self._require_compatible_measurement(section_key)
+        if measurement is None:
+            return
+        diagnostics = localization.diagnostics
+        identity = diagnostics.get("measurement_id")
+        if identity is not None and str(identity) != measurement.acquisition.measurement_id:
+            raise RuntimeError("Localization candidate belongs to a different measurement")
+        generation = diagnostics.get("observation_selection_generation")
+        if self._feedback_context is not None and generation is not None and generation != self._feedback_context.observation_planes.selection_generation:
+            raise RuntimeError("Localization candidate belongs to a previous observation selection")
+
     def infer_missing_localization_candidate(
         self,section_key: str,localization: LocalizationResult,
     ) -> tuple[LocalizationResult,IntensityAnalysis | None]:
         """Return a candidate with unresolved lattice sites explicitly inferred."""
         self._require_editor_mode()
+        self._validate_candidate(section_key,localization)
         candidate = infer_missing_localization(localization)
         metrics = None
         try:
@@ -133,6 +151,7 @@ class LocalizationService(FeedbackComponent):
     ) -> bool:
         try:
             self._require_editor_mode()
+            self._validate_candidate(section_key,localization)
             self.require_current_cgh_for_localization_commit(section_key)
             self.validate_target_hint_use(section_key,parameters)
             runtime = self._runtime
@@ -154,6 +173,7 @@ class LocalizationService(FeedbackComponent):
     ) -> LocalizationResult | None:
         try:
             self._require_editor_mode()
+            self._require_compatible_measurement(section_key)
             self.require_current_cgh_for_localization_commit(section_key)
             localization = self._runtime.reuse_section_feedback_localization(
                 section_key
@@ -244,7 +264,7 @@ class LocalizationService(FeedbackComponent):
         )
         candidate_analysis = None
         if changed and str(group) in ("intensity","intensity_analysis"):
-            if localization is not None:
+            if localization is not None and self._feedback_status(section_key).acquisition_available:
                 try:
                     candidate_analysis = runtime.compute_section_feedback_intensity_analysis(
                         section_key,localization,
@@ -255,9 +275,7 @@ class LocalizationService(FeedbackComponent):
                         "Intensity analysis",
                         "Candidate intensity analysis is unavailable: %s" % error,
                     )
-            elif runtime.get_section_feedback_status(
-                section_key
-            ).localization_available:
+            elif self._feedback_status(section_key).localization_available:
                 self._update_committed_analysis_callback(section_key,None)
         if changed:
             self._feedback_state_changed(section_key)
@@ -270,9 +288,9 @@ class LocalizationService(FeedbackComponent):
         status = runtime.get_section_cgh_status(section_key)
         if status.result_state is not CGHResultState.CURRENT:
             return {}
-        return runtime.get_section_feedback_localization_context(
-            section_key,pixel_size_um=self._pixel_size_um(section_key),
-        )
+        measurement = self._feedback_inspection(section_key).measurement
+        scale = self._pixel_size_um(section_key) if measurement is None else measurement.acquisition.pixel_size_um
+        return runtime.get_section_feedback_localization_context(section_key,pixel_size_um=scale)
 
     def require_current_cgh_for_localization_commit(self,section_key: str) -> None:
         status = self._runtime.get_section_cgh_status(section_key)

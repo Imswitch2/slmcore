@@ -10,6 +10,7 @@ from ...application.configuration import SLMConfigurationService,StartupRuntime
 from ...application.runtime_factory import SLMRuntimeFactory
 from ...workspace.position_reference_store import PositionReferenceStore
 from ...application.session import SLMSession
+from ...application.observation import ObservationPlaneService
 from ...core.cgh.execution.executor import CGHExecutor
 from ...core.engine.registry import DEFAULT_REGISTRIES,SLMRegistries
 from ...host.services import SLMHostServices
@@ -49,6 +50,7 @@ class SLMQtSessionFactory:
         *,
         registries: SLMRegistries | None=None,
         workspace: SLMWorkspace | None=None,
+        observation_plane_service: ObservationPlaneService | None=None,
     ) -> None:
         registries = DEFAULT_REGISTRIES if registries is None else registries
         if not isinstance(registries,SLMRegistries):
@@ -58,6 +60,10 @@ class SLMQtSessionFactory:
 
         self.registries = registries
         self.workspace = workspace
+        store = None if workspace is None else workspace.observation_plane_store
+        if observation_plane_service is not None and store is not None and observation_plane_service.store is not store:
+            raise ValueError("Conflicting workspace observation catalog")
+        self.observation_plane_service = observation_plane_service or ObservationPlaneService(store)
         self._parameter_policy_store = (
             workspace.parameter_policy_store if workspace is not None
             else ParameterPolicyStore()
@@ -133,9 +139,6 @@ class SLMQtSessionFactory:
         mapping_store = (
             None if workspace is None else workspace.mapping_store
         )
-        observation_plane_store = (
-            None if workspace is None else workspace.observation_plane_store
-        )
         position_reference_store = self.position_reference_store
         fov_mapping_correction_store = (
             None if workspace is None else workspace.fov_mapping_correction_store
@@ -204,7 +207,7 @@ class SLMQtSessionFactory:
                 current_config_path=startup.config_path,
                 calibration_store=calibration_store,
                 mapping_store=mapping_store,
-                observation_plane_store=observation_plane_store,
+                observation_plane_service=self.observation_plane_service,
                 position_reference_store=position_reference_store,
                 fov_mapping_correction_store=fov_mapping_correction_store,
                 geometry_orientation_calibration_store=geometry_orientation_calibration_store,

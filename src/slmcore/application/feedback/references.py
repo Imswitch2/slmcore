@@ -347,6 +347,7 @@ class PositionReferenceService(FeedbackComponent):
         runtime_provider: Callable[[], "SLMRuntime"],
         callbacks_provider: Callable[[], "SLMFeedbackCallbacks"],
         editor_writes_allowed: Callable[[], bool],
+        feedback_context=None,
         active_feedback_plane: Callable[[str],str | None],
         feedback_orientation: Callable[[str],Any],
         current_config_path: Callable[[],str | None],
@@ -357,6 +358,7 @@ class PositionReferenceService(FeedbackComponent):
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=feedback_context,
         )
         self._active_feedback_plane_provider = active_feedback_plane
         self._feedback_orientation = feedback_orientation
@@ -435,8 +437,8 @@ class PositionReferenceService(FeedbackComponent):
     ) -> PositionReferenceContext:
         """Inspect reference availability and compatibility without applying a correction."""
         section=str(section_key)
-        status=self._runtime.get_section_feedback_status(section)
-        inspection=self._runtime.get_section_feedback_inspection(section)
+        status=self._feedback_status(section)
+        inspection=self._feedback_inspection(section)
         return self._position_reference_context_from_state(
             section,status=status,inspection=inspection,
         )
@@ -446,8 +448,8 @@ class PositionReferenceService(FeedbackComponent):
     ) -> tuple[PositionReferenceContext,PositionReferencePreview | None]:
         """Resolve context and preview from one feedback/reference snapshot."""
         section=str(section_key)
-        status=self._runtime.get_section_feedback_status(section)
-        inspection=self._runtime.get_section_feedback_inspection(section)
+        status=self._feedback_status(section)
+        inspection=self._feedback_inspection(section)
         measurement=inspection.measurement
         has_localization=bool(
             measurement is not None and measurement.localization is not None
@@ -632,7 +634,7 @@ class PositionReferenceService(FeedbackComponent):
         if correction_mode == _POSITION_REFERENCE_CORRECTION_MODE_PER_SPOT:
             manual_transform=None
         if normalized_mode is PositionReferenceMode.EDITABLE and editable_geometry is None:
-            inspection = self._runtime.get_section_feedback_inspection(section)
+            inspection = self._feedback_inspection(section)
             measurement = inspection.measurement
             if measurement is None or measurement.localization is None:
                 raise RuntimeError(
@@ -672,7 +674,7 @@ class PositionReferenceService(FeedbackComponent):
         """Replace the editable reference with a strong center-prioritized fit."""
         self._require_editor_mode()
         section = str(section_key)
-        inspection = self._runtime.get_section_feedback_inspection(section)
+        inspection = self._feedback_inspection(section)
         measurement = inspection.measurement
         if measurement is None or measurement.localization is None:
             raise RuntimeError(
@@ -711,7 +713,7 @@ class PositionReferenceService(FeedbackComponent):
         plane = self._active_feedback_plane(section)
         if plane is None:  # guarded above; retained for static clarity.
             raise RuntimeError("Select a measurement plane first")
-        measurement = self._runtime.get_section_feedback_inspection(
+        measurement = self._feedback_inspection(
             section
         ).measurement
         if measurement is None or measurement.localization is None:
@@ -828,8 +830,8 @@ class PositionReferenceService(FeedbackComponent):
     ) -> PositionReferencePreview | None:
         """Return detector-space/kxy preview, or None when unavailable or incompatible."""
         section=str(section_key)
-        status=self._runtime.get_section_feedback_status(section)
-        inspection=self._runtime.get_section_feedback_inspection(section)
+        status=self._feedback_status(section)
+        inspection=self._feedback_inspection(section)
         return self._position_reference_preview_from_state(
             section,status=status,inspection=inspection,
         )
@@ -945,7 +947,7 @@ class PositionReferenceService(FeedbackComponent):
         """Resolve source geometry and correction through the neutral backend core."""
         section=str(section_key)
         if inspection is None:
-            inspection=self._runtime.get_section_feedback_inspection(section)
+            inspection=self._feedback_inspection(section)
         measurement=inspection.measurement
         if measurement is None or measurement.localization is None:
             raise RuntimeError("Accept a localization before using position feedback")
@@ -1243,7 +1245,7 @@ class PositionReferenceService(FeedbackComponent):
         self,section_key: str,*,status: Any | None=None,inspection: Any | None=None,
     ) -> str:
         if status is None:
-            status=self._runtime.get_section_feedback_status(section_key)
+            status=self._feedback_status(section_key)
         if FeedbackCapability.POSITION_CORRECTION not in set(status.capabilities):
             return "Position references are unavailable for this target."
         if self._position_reference_store is None:
@@ -1251,7 +1253,7 @@ class PositionReferenceService(FeedbackComponent):
         if self._active_feedback_plane(section_key) is None:
             return "Select a measurement plane before creating a position reference."
         if inspection is None:
-            inspection=self._runtime.get_section_feedback_inspection(section_key)
+            inspection=self._feedback_inspection(section_key)
         measurement = inspection.measurement
         if measurement is None or measurement.localization is None:
             return "Accept a localization before creating a position reference."

@@ -54,6 +54,15 @@ class ImageMeasurement:
     pixel_size_um: float | None = None
     measurement_id: str = ""
 
+    @property
+    def observation_plane(self) -> str | None:
+        return self.metadata.get("observation_plane")
+
+    @property
+    def localization_reuse_context(self):
+        return (self.observation_plane, self.metadata.get("observation_plane_created_at"),
+                self.detector, self.pixel_size_um, tuple(self.image.shape))
+
     def __post_init__(self) -> None:
         source = str(self.source or "unknown").strip() or "unknown"
         detector = (

@@ -50,6 +50,7 @@ class AutomaticFeedbackRunner:
         apply_intensity_feedback: Callable[...,tuple[bool,Any]] | None=None,
         report_error: Callable[[str,Exception],None] | None=None,
         report_warning: Callable[[str,Any],None] | None=None,
+        on_activity_changed: Callable[[bool],None] | None=None,
     ) -> None:
         required = {
             "runtime_provider":runtime_provider,
@@ -91,6 +92,7 @@ class AutomaticFeedbackRunner:
         self._apply_intensity_feedback = apply_intensity_feedback
         self._report_error = report_error
         self._report_warning = report_warning
+        self._on_activity_changed = on_activity_changed or (lambda _active:None)
         self._counter = 0
         self._run: _AutomaticRun | None = None
 
@@ -180,6 +182,7 @@ class AutomaticFeedbackRunner:
             source=source,
             reuse_previous_localization=bool(reuse_previous_localization),
         )
+        self._on_activity_changed(True)
         self._emit_state()
         self._start_next_round(self._run.run_id)
         return True
@@ -201,6 +204,7 @@ class AutomaticFeedbackRunner:
             return
         self._cancel_measurement(run.section_key)
         self._run = None
+        self._on_activity_changed(False)
         self._emit_state()
 
     def _start_next_round(self,run_id: int) -> None:
@@ -216,13 +220,15 @@ class AutomaticFeedbackRunner:
 
         run.stage = "acquiring"
         self._emit_state()
-        self._request_measurement(
-            run.section_key,
-            run.source,
-            metadata=self._feedback_measurement_metadata(run.section_key),
-            on_result=lambda measurement,rid=run_id:self._on_measurement(rid,measurement),
-            on_error=lambda error,rid=run_id:self._fail(rid,error),
-        )
+        try:
+            self._request_measurement(
+                run.section_key, run.source,
+                metadata=self._feedback_measurement_metadata(run.section_key),
+                on_result=lambda measurement,rid=run_id:self._on_measurement(rid,measurement),
+                on_error=lambda error,rid=run_id:self._fail(rid,error),
+            )
+        except Exception as error:
+            self._fail(run_id,error)
 
     def _on_measurement(self,run_id: int,measurement: ImageMeasurement) -> None:
         run = self._current(run_id)
@@ -313,6 +319,7 @@ class AutomaticFeedbackRunner:
             return
         self._cancel_measurement(run.section_key)
         self._run = None
+        self._on_activity_changed(False)
         self._emit_state()
         if failed:
             text = "Automatic feedback stopped after an error."

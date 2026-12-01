@@ -22,6 +22,7 @@ class MeasurementService(FeedbackComponent):
         runtime_provider: Callable[[], "SLMRuntime"],
         callbacks_provider: Callable[[], "SLMFeedbackCallbacks"],
         editor_writes_allowed: Callable[[], bool],
+        feedback_context=None,
         commit_measurement: Callable[...,bool],
         dispatcher: MeasurementDispatcher | None=None,
         measurement_context: Callable[[str],tuple[str | None,float | None]] | None=None,
@@ -31,12 +32,14 @@ class MeasurementService(FeedbackComponent):
             runtime_provider=runtime_provider,
             callbacks_provider=callbacks_provider,
             editor_writes_allowed=editor_writes_allowed,
+            feedback_context=feedback_context,
         )
         self._commit_measurement = commit_measurement
         self._measurement_dispatcher = dispatcher
         self._measurement_context = measurement_context
         self._validate_measurement_context = validate_measurement_context
         self._measurement_requests: dict[str,MeasurementRequest] = {}
+        self._request_tokens = {}
 
     @property
     def dispatcher(self) -> MeasurementDispatcher | None:
@@ -71,64 +74,81 @@ class MeasurementService(FeedbackComponent):
         on_result: Callable[[ImageMeasurement],None],
         on_error: Callable[[Exception],None],
     ) -> None:
-        """Replace a section's pending acquisition; the dispatcher owns late-result guards."""
+        """Dispatch one request, preserving acquisition-time observation context."""
         self._require_editor_mode()
         if self._validate_measurement_context is not None:
             self._validate_measurement_context(section_key)
+        context = None if self._feedback_context is None else self._feedback_context.capture()
+        fallback = None if self._measurement_context is None else self._measurement_context(section_key)[1]
+        runtime = self._runtime
         self.cancel_measurement(section_key)
-        self._callbacks.on_measurement_busy_changed(
-            section_key,True,"Waiting for %s..." % source,
-        )
-        measurements = self._measurement_dispatcher
-        if measurements is None:
-            error = RuntimeError("No host measurement provider is configured.")
-            self._callbacks.on_measurement_busy_changed(section_key,False,"")
-            self._callbacks.on_measurement_error(section_key,error)
-            on_error(error)
-            return
+        token = object()
+        self._request_tokens[section_key] = token
+        self._callbacks.on_measurement_busy_changed(section_key,True,"Waiting for %s..." % source)
 
-        def result_callback(measurement: ImageMeasurement) -> None:
+        def finish():
+            if self._request_tokens.get(section_key) is not token:
+                return False
             self._measurement_requests.pop(section_key,None)
             self._callbacks.on_measurement_busy_changed(section_key,False,"")
-            if not self._editor_writes_allowed():
-                return
-            if self._measurement_context is not None:
-                plane_name,fallback_pixel_size_um = self._measurement_context(section_key)
-                if measurement.pixel_size_um is None and fallback_pixel_size_um is not None:
-                    from dataclasses import replace
-                    measurement = replace(measurement,pixel_size_um=fallback_pixel_size_um)
-            on_result(measurement)
+            # Busy-state observers can synchronously initiate another request.
+            if self._request_tokens.get(section_key) is not token:
+                return False
+            self._request_tokens.pop(section_key,None)
+            return True
 
-        def error_callback(error: Exception) -> None:
-            self._measurement_requests.pop(section_key,None)
-            self._callbacks.on_measurement_busy_changed(section_key,False,"")
+        def still_current():
+            return (self._editor_writes_allowed() and self._runtime is runtime and
+                    (context is None or context.generation == self._feedback_context.observation_planes.selection_generation))
+
+        def report(error):
             if not isinstance(error,Exception):
                 error = RuntimeError(str(error))
             self._callbacks.on_measurement_error(section_key,error)
             on_error(error)
 
-        try:
-            request = measurements.acquire(
-                section_key,
-                source,
-                metadata=metadata,
-                on_result=result_callback,
-                on_error=error_callback,
-            )
-        except Exception as error:
-            self._callbacks.on_measurement_busy_changed(section_key,False,"")
-            self._callbacks.on_measurement_error(section_key,error)
-            on_error(error)
+        def result_callback(measurement):
+            if not finish() or not still_current():
+                return
+            try:
+                if context is not None:
+                    measurement = context.normalize(measurement)
+                elif fallback is not None and measurement.pixel_size_um is None:
+                    from dataclasses import replace
+                    measurement = replace(measurement,pixel_size_um=fallback)
+            except Exception as error:
+                report(error)
+                return
+            on_result(measurement)
+
+        def error_callback(error):
+            if finish() and still_current():
+                report(error)
+
+        measurements = self._measurement_dispatcher
+        if measurements is None:
+            error_callback(RuntimeError("No host measurement provider is configured."))
             return
-        if request.active:
+        payload = dict(metadata or {})
+        if context is not None:
+            payload.update(context.metadata)
+        try:
+            request = measurements.acquire(section_key,source,metadata=payload,
+                on_result=result_callback,on_error=error_callback)
+        except Exception as error:
+            error_callback(error)
+            return
+        if self._request_tokens.get(section_key) is token and request.active:
             self._measurement_requests[section_key] = request
 
     def cancel_measurement(self,section_key: str) -> None:
         """Cancel a tracked request and report idle, leaving committed measurements intact."""
+        token = self._request_tokens.pop(section_key,None)
         request = self._measurement_requests.pop(section_key,None)
         if request is not None:
             request.cancel()
-        self._callbacks.on_measurement_busy_changed(section_key,False,"")
+        if token is not None or request is not None:
+            self._callbacks.on_measurement_busy_changed(section_key,False,"")
 
     def acquire(
         self,
@@ -171,5 +191,5 @@ class MeasurementService(FeedbackComponent):
         }
 
     def cancel_all(self) -> None:
-        for section_key in tuple(self._measurement_requests):
+        for section_key in tuple(self._request_tokens):
             self.cancel_measurement(section_key)

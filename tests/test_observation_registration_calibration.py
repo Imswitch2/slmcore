@@ -81,6 +81,7 @@ def _attach_localization(
         pixel_size_um=0.1,
         metadata={"observation_plane":plane},
     )
+    measurement=session.feedback.context.capture().normalize(measurement)
     runtime.set_section_feedback_measurement(section,measurement)
     parameters=dict(runtime.get_section_feedback_status(section).localization_params)
     if matched_mask is None:
@@ -444,7 +445,8 @@ def test_localize_deep_link_selects_requested_plane_and_reuses_feedback_ui_hook(
     service.request_localization("sec_0","Intermediate")
     assert calls == ["sec_0"]
     assert session.feedback.active_observation_plane("sec_0") == "Intermediate"
-    assert session.runtime.get_section_feedback_inspection("sec_0").measurement is None
+    assert session.runtime.get_section_feedback_inspection("sec_0").measurement is not None
+    assert session.feedback.feedback_inspection("sec_0").measurement is None
 
 
 def test_calibration_context_reports_missing_native_localization_and_reference(tmp_path):

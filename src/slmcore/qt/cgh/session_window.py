@@ -83,6 +83,7 @@ class CGHSessionWindow(QtWidgets.QDialog):
 
     sigActionRequested = QtCore.Signal(str,object)
     sigDefineObservationPlaneRequested = QtCore.Signal()
+    sigShown = QtCore.Signal()
 
     def __init__(
         self,
@@ -1012,6 +1013,10 @@ class CGHSessionWindow(QtWidgets.QDialog):
             return
         super().reject()
 
+    def showEvent(self,event) -> None:
+        super().showEvent(event)
+        self.sigShown.emit()
+
     def closeEvent(self,event) -> None:
         if self._automatic_operation_active:
             event.ignore()
@@ -1911,6 +1916,9 @@ class CGHSessionWindow(QtWidgets.QDialog):
         preview=self._position_reference_preview
         if measurement is None or preview is None:
             return None
+        compatible = getattr(self,"_observation_compatible",None)
+        if compatible is not None and not compatible(measurement):
+            return None
         image=np.asarray(getattr(measurement,"image",None),dtype=np.float64)
         localization_image=np.asarray(preview.get("cropped_image"),dtype=np.float64)
         offset=np.asarray(
@@ -2022,6 +2030,7 @@ class CGHSessionWindow(QtWidgets.QDialog):
         combo = getattr(self,"observation_plane_combo",None)
         if combo is None:
             return
+        combo.setToolTip("Shared observation plane for all SLMs and sections. Does not move optical hardware.")
         names = tuple(str(name) for name in planes if str(name).strip())
         selected = str(current_plane) if current_plane in names else None
         # Feedback synchronization can run *inside* currentIndexChanged.
@@ -2102,13 +2111,19 @@ class CGHSessionWindow(QtWidgets.QDialog):
         status: FeedbackStatus,
         inspection: FeedbackInspection,
         localization_context: Mapping[str,Any] | None=None,
+        *, stored_feedback: FeedbackInspection | None=None,
     ) -> None:
         """Refresh measurement/localization controls without rebuilding CGH round views."""
         self._status=status
         self._inspection=inspection
-        self._session_inspection=replace(
-            self._session_inspection,measurement=inspection.measurement,
-        )
+        # Refresh the latest evaluation only, retaining the already-built round
+        # target/propagation inspection and raw historical context.
+        stored = inspection if stored_feedback is None else stored_feedback
+        rounds = self._session_inspection.rounds
+        if rounds and rounds[-1].evaluation is not stored.current_evaluation:
+            rounds = (*rounds[:-1], replace(rounds[-1], evaluation=stored.current_evaluation))
+        self._session_inspection = replace(self._session_inspection,
+            rounds=rounds, measurement=stored.measurement)
         self._normal_localization_context=dict(localization_context or {})
         self.measurement_view.set_context(self._normal_localization_context)
         self.intensity_form.set_values(status.intensity_params,emit=False)
@@ -2117,6 +2132,22 @@ class CGHSessionWindow(QtWidgets.QDialog):
         self._refresh_status_controls()
         if self._automatic_operation_active:
             self._apply_automatic_interaction_lock()
+
+    def refresh_observation_context(self, status, inspection, localization_context, *, is_compatible, selection_changed=True):
+        """Refresh active feedback without touching propagation or round history."""
+        self._status = status
+        self._inspection = inspection
+        self._normal_localization_context = dict(localization_context or {})
+        self.measurement_view.set_context(self._normal_localization_context)
+        self._observation_compatible = is_compatible
+        if self._selected_is_current_context():
+            if selection_changed:
+                self.measurement_view.clear_localization_result()
+                self._candidate_current = False
+                self._candidate_metrics = None
+            self._sync_measurement_presentation()
+        self._refresh_status_controls()
+        self._refresh_position_background_controls()
 
     def set_measurement_busy(self,busy: bool,text: str="") -> None:
         if self._selected_is_current_context():
@@ -2148,7 +2179,6 @@ class CGHSessionWindow(QtWidgets.QDialog):
 
     def show_inspection(self,inspection: FeedbackInspection) -> None:
         """Compatibility action: the dedicated Inspect tab replaces the old dialog."""
-        self._inspection = inspection
         self.workspace_tabs.setCurrentWidget(self.inspect_view)
 
     def set_cgh_computing(self,computing: bool) -> None:
@@ -2465,17 +2495,19 @@ class CGHSessionWindow(QtWidgets.QDialog):
         self.inspect_view.set_round(selected)
         self._propagation_round_index = None
         self._refresh_selected_propagation()
+        self._sync_measurement_presentation(force=force)
 
+    def _sync_measurement_presentation(self, force=False):
         source = self._selected_feedback_source_round()
         evaluation = None if source is None else source.evaluation
         measurement = None if evaluation is None else evaluation.measurement
-        if (
-            measurement is None
-            and self._selected_is_current_context()
-            and source is not None
-            and source.result is not None
-        ):
-            measurement = self._session_inspection.measurement
+        if self._selected_is_current_context():
+            # Never bypass the projected current feedback through a historical
+            # evaluation, even when the selected round is the latest round.
+            measurement = self._inspection.measurement
+            evaluation = self._inspection.current_evaluation
+            if measurement is None or evaluation is None or evaluation.measurement is not measurement:
+                evaluation = None
 
         acquisition = None if measurement is None else measurement.acquisition
         current = self.measurement_view.measurement
@@ -2486,7 +2518,6 @@ class CGHSessionWindow(QtWidgets.QDialog):
         if acquisition is None:
             if current is not None:
                 self.measurement_view.clear_measurement()
-            self._displayed_integration_preview = None
             self._candidate_metrics = None
             self._refresh_metrics_display(None)
         else:
@@ -2647,17 +2678,18 @@ class CGHSessionWindow(QtWidgets.QDialog):
     def _refresh_metrics_display(
         self,metrics: Any | None=None,
     ) -> None:
-        if self._selected_is_interactive():
+        if self._selected_is_current_context() and self._inspection.measurement is None and metrics is None:
+            metrics = None
+        elif self._selected_is_interactive():
             if metrics is None and self._candidate_metrics is not None:
                 metrics = self._candidate_metrics
             if metrics is None:
-                source = self._selected_feedback_source_round()
-                evaluation = None if source is None else source.evaluation
+                evaluation = self._inspection.current_evaluation
                 metrics = (
-                    None if evaluation is None
+                    None if evaluation is None or evaluation.measurement is not self._inspection.measurement
                     else evaluation.intensity_analysis
                 )
-        values = {} if metrics is None else dict(metrics.values)
+        values = (dict(self._status.measurement_metrics) if metrics is None and self._selected_is_current_context() and self._inspection.measurement is not None else {} if metrics is None else dict(metrics.values))
         uniformity = values.get("uniformity")
         efficiency = values.get("efficiency")
         self.measurement_uniformity_label.setText(
