@@ -296,3 +296,24 @@ def test_upload_failure_disables_subsequent_automatic_upload_attempts():
     assert session.publish_current_frame()
     assert len(attempts) == len(errors) == 1
     assert session.last_upload_error is errors[0]
+
+
+def test_executor_error_is_propagated_to_completion_callback():
+    executor = _Executor()
+    finished = []
+    errors = []
+    session = SLMSession(
+        runtime=_runtime(), cgh_executor=executor,
+        callbacks=SLMSessionCallbacks(on_error=lambda title,error: errors.append(error)),
+    )
+    assert session.compute_base_cgh(
+        "sec_0", on_finished=lambda success,error: finished.append((success,error)),
+    )
+    error = RuntimeError("CGH executor failed")
+    executor.fail(error)
+    assert finished == [(False,error)]
+    assert errors == [error]
+    assert not session.is_cgh_computing("sec_0")
+    # A late duplicate completion must not notify the host again.
+    executor.fail(error)
+    assert finished == [(False,error)]

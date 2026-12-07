@@ -92,3 +92,39 @@ def test_feedback_is_semantic_with_no_raw_details(tmp_path):
     assert any(change.label == "Position correction changed" for change in summaries)
     assert "NOT USER VISIBLE" not in repr(summaries)
     assert all(not change.can_restore for change in summaries)
+
+
+def test_prepare_alignment_save_checks_cgh_after_protected_restoration(tmp_path):
+    from slmcore import SLMGeometry
+    from test_application_session import _Executor
+
+    executor = _Executor()
+    session, section, prefs = _session(
+        tmp_path, geometry=SLMGeometry(width=64, height=64, pixel_size_um=8),
+        cgh_executor=executor,
+    )
+    wavelength = ("optics", "wavelength_nm")
+    catalog = build_host_parameter_catalog(session.runtime.registries)
+    prefs.set_policy(catalog.get(wavelength).policy_key,
+                     HostParameterPolicy("write", "protected"), catalog=catalog)
+    session.apply_section_patch(section, {
+        ("cgh", "active"): True,
+        ("cgh", "selected_target"): "multi_foci",
+    })
+    assert session.compute_base_cgh(section)
+    executor.complete()
+    session.save_config("base")
+    session.host_parameters.apply(section, {wavelength: 405}, source="Intermediate")
+    assert session.compute_base_cgh(section)
+    executor.complete()
+    assert session.runtime.get_section_cgh_status(section).result_state.value == "current"
+
+    with pytest.raises(RuntimeError, match="CGH.*not current"):
+        session.prepare_alignment_save()
+    assert session.runtime.get_section_parameter(section, wavelength) == 488
+    assert session.runtime.get_section_cgh_status(section).result_state.value != "current"
+    assert not session.host_parameters.overrides(section)
+
+    assert session.compute_base_cgh(section)
+    executor.complete()
+    session.prepare_alignment_save()

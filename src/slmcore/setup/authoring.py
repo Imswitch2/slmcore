@@ -295,6 +295,12 @@ def _startup_preferences_schema() -> dict[str,Any]:
                     "additionalProperties":True,
                 },
             },
+            "confirm_unsaved_config_changes":{
+                "type":"boolean",
+                "title":"Confirm unsaved configuration changes",
+                "description":"Prompt before leaving or replacing an unsaved configuration.",
+                "default":True,
+            },
             "focused_editing":{
                 "type":"object",
                 "title":"Focused editing",

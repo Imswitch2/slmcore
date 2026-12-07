@@ -19,10 +19,10 @@ FOCAL = ("patterns", "lens_phase", "params", "focal_mm")
 PERIOD = ("cgh", "multi_foci", "params", "period_x_px")
 
 
-def _session(tmp_path, *, authorized=True, policy_store=None):
+def _session(tmp_path, *, authorized=True, policy_store=None, geometry=None, cgh_executor=None):
     definition = SLMDefinition(
         identity=SLMIdentity("slm", "host-test"),
-        geometry=SLMGeometry(width=32, height=24, pixel_size_um=8),
+        geometry=geometry or SLMGeometry(width=32, height=24, pixel_size_um=8),
         sections=SLMSectionsDefinition(layout=SectionSplitLayout(n_sections=1)),
     )
     factory = SLMRuntimeFactory(definition=definition, registries=DEFAULT_REGISTRIES)
@@ -38,6 +38,7 @@ def _session(tmp_path, *, authorized=True, policy_store=None):
         runtime=factory.create_default(),
         configuration_service=SLMConfigurationService(store=store,runtime_factory=factory),
         runtime_factory=factory,parameter_policy_store=preferences,
+        cgh_executor=cgh_executor,
     )
     section = session.runtime.section_keys[0]
     session.apply_section_patch(section, {

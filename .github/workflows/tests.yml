@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: headless
+            extras: test
+          - suite: qt
+            extras: qt,test
+    name: Python 3.10 / ${{ matrix.suite }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_API: pyqt5
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install Qt system libraries
+        if: matrix.suite == 'qt'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-xinerama0
+      - name: Install package and test dependencies
+        run: python -m pip install ".[${{ matrix.extras }}]"
+      - name: Check installed public API
+        run: python -c "import sys, slmcore; from importlib.metadata import version; import slmcore.host; assert slmcore.__version__ == version('slmcore-microscopy'); assert 'qtpy' not in sys.modules"
+      - name: Check Qt dependencies
+        if: matrix.suite == 'qt'
+        run: python -c "from qtpy import QtWidgets; import pyqtgraph; import slmcore.qt; app = QtWidgets.QApplication([])"
+      - name: Run tests
+        run: python -m pytest --timeout=120 -ra

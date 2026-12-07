@@ -2,7 +2,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 try:
-    __version__ = version("slmcore")
+    __version__ = version("slmcore-microscopy")
 except PackageNotFoundError:
     __version__ = "unknown"
     

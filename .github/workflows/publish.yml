@@ -37,7 +37,7 @@ jobs:
 
     environment:
       name: pypi
-      url: https://pypi.org/p/slmcore
+      url: https://pypi.org/project/slmcore-microscopy/
 
     permissions:
       id-token: write

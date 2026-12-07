@@ -152,52 +152,41 @@ examples/qt_demo/
 
 ## Using slmcore inside ImSwitch
 
-ImSwitch keeps the complete `slmcore` project as a top-level subtree:
-
-```text
-ImSwitch/
-├── imswitch/
-├── slmcore/
-│   ├── pyproject.toml
-│   ├── requirements-dev.txt
-│   ├── src/
-│   │   └── slmcore/
-│   ├── tests/
-│   └── examples/
-└── ...
-```
-
-The `slmcore` source remains an independent Python package even though its canonical development copy lives inside the ImSwitch repository.
-
-Inside the ImSwitch environment, the local package is installed in editable mode:
+For normal use, install the latest released version in the host application's
+Python environment:
 
 ```bash
-python -m pip install -e ./slmcore
+python -m pip install --upgrade "slmcore-microscopy[qt]"
 ```
 
-ImSwitch already owns its application Qt environment, so it does not need to install the standalone `slmcore[qt]` extra separately.
+The host application owns its dependency constraints and hardware integration.
 
-The editable installation points normal imports directly to:
+For development against a local SLMCore checkout (whether standalone or within
+an ImSwitch development tree), install it in editable mode instead. For example,
+from the directory containing the checkout:
 
-```text
-ImSwitch/slmcore/src/slmcore/
+```bash
+python -m pip install -e "./slmcore[qt]"
 ```
 
-ImSwitch can therefore use the public API normally:
+If the host already supplies a compatible Qt stack, the base editable install
+(`python -m pip install -e ./slmcore`) is also sufficient. Changes to the local
+sources are immediately visible to the host. Both installations use the same
+public imports:
 
 ```python
 from slmcore import SLMDefinition, SLMStartupPreferences, SLMWorkspace
-from slmcore.host import SLMDeviceProvider, SLMHostServices
+from slmcore.host import SLMDeviceProvider, SLMHostServices, create_image_measurement
 from slmcore.qt import SLMQtSessionFactory
 ```
 
-Changes made to the local `slmcore` sources are immediately visible to ImSwitch.
+The host adapts its setup model, provides the workspace root, connects its
+hardware managers and detector services, and persists host-owned startup
+preferences. Runtime control, pattern generation, CGH, configuration handling,
+calibration, feedback, workspace resources and reusable Qt session logic remain
+owned by SLMCore.
 
-The ImSwitch integration remains deliberately thin. ImSwitch is responsible for adapting its setup model, providing the workspace root, connecting its hardware managers and detector services, and persisting host-owned startup preferences.
-
-Runtime control, pattern generation, CGH, configuration handling, calibration, feedback, workspace resources, and reusable Qt session logic remain owned by `slmcore`.
-
-The public `slmcore` repository can therefore remain usable independently while ImSwitch continues to own and develop the canonical integrated copy.
+See [PUBLIC_API.md](PUBLIC_API.md) for the supported host integration contract.
 
 ## Dependencies
 

@@ -513,15 +513,15 @@ class SLMSession:
         self._require_editor_mode()
         if self.is_cgh_busy:
             raise RuntimeError("Cannot save alignment while CGH computation is active")
+        if restore_protected:
+            for section in self.runtime.section_keys:
+                self.host_parameters.restore_protected(section)
         if self.auto_upload_frame and self.last_upload_error is not None:
             raise RuntimeError("SLM frame upload failed; alignment is not ready to save") from self.last_upload_error
         for section in self.runtime.section_keys:
             status = self.runtime.get_section_cgh_status(section)
             if status.enabled and status.active and getattr(status.result_state,"value",None) != "current":
                 raise RuntimeError(f"CGH for {section} is not current; compute before saving alignment")
-        if restore_protected:
-            for section in self.runtime.section_keys:
-                self.host_parameters.restore_protected(section)
         report = self.configuration_change_report()
         if report.unexpected_protected:
             raise RuntimeError(
@@ -1143,7 +1143,7 @@ class SLMSession:
         self._finish_cgh_request(section_key,request_id)
         self._notify_error("CGH computation failed",error)
         if callback is not None:
-            callback(False,None)
+            callback(False,error)
 
     def _finish_cgh_request(self,section_key: str,request_id: int) -> None:
         active = self._active_cgh_requests.get(section_key)
