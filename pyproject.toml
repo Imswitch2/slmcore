@@ -20,8 +20,8 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/SLMCore/slmcore"
-Issues = "https://github.com/SLMCore/slmcore/issues"
+Repository = "https://github.com/Imswitch2/slmcore"
+Issues = "https://github.com/Imswitch2/slmcore/issues"
 
 
 [project.optional-dependencies]
