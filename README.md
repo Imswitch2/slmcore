@@ -48,21 +48,47 @@ python -m pip install -r requirements-dev.txt
 
 This installs `slmcore` in editable mode together with its test dependencies, but without the optional Qt stack. Changes under `src/slmcore/` are immediately available without reinstalling the package.
 
-Run the test suite with:
+Run the essential release smoke tests with:
 
 ```bash
 python -m pytest
 ```
 
-The non-Qt tests run normally. Qt-specific tests are skipped when the Qt dependencies are not installed.
+This default selection covers the public host API, setup and section addressing,
+mock device and measurement integration, frame generation and CPU CGH, configuration
+persistence and migration, parameter overrides, and shared observation planes.
+It does not require Qt or physical hardware. Optional GPU tests skip when CUDA is unavailable.
+
+The complete regression suite remains available for a separate, manual testing pass:
+
+```bash
+python -m pytest tests
+```
+
+Qt-specific tests in the complete suite are skipped when the Qt dependencies are not
+installed. The Qt suite has known failures, including a segmentation fault in
+configuration-review tests, pending a dedicated investigation. Passing the smoke
+suite does not establish that the full suite passes.
+
+Testing is manual for now; there is no automatic test workflow on pushes or pull
+requests. The PyPI publishing workflow is unchanged.
 
 ### Qt development and standalone demo
 
-To develop the reusable Qt interface and run the full test suite, install:
+To develop the reusable Qt interface, install:
 
 ```bash
 python -m pip install -e ".[qt,test]"
 ```
+
+For a focused Qt construction smoke test (without physical hardware), run:
+
+```bash
+python -m pytest tests/test_qt_session_factory.py::test_session_factory_constructs_default_session_and_panel
+```
+
+Run `python -m pytest tests` for the complete suite, including Qt regressions.
+On Linux without a display, set `QT_QPA_PLATFORM=offscreen` before running Qt tests.
 
 The standalone demo additionally uses QDarkStyle for its reference-host theme. It is intentionally kept out of the reusable `qt` dependency group. Install the demo dependencies with:
 

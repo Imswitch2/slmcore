@@ -48,4 +48,21 @@ include = ["slmcore*"]
 
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+# Default to the small, host-independent release smoke suite.
+# Run `python -m pytest tests` for the complete regression suite.
+testpaths = [
+    "tests/test_public_host_api.py",
+    "tests/test_setup.py",
+    "tests/test_session_addressing.py",
+    "tests/test_host_services.py",
+    "tests/test_measurement_factory.py",
+    "tests/test_application_session.py",
+    "tests/test_section_update_frame_changed.py",
+    "tests/test_cgh_compute_backends.py",
+    "tests/test_config_compiled_frame.py",
+    "tests/test_config_schema_migration.py",
+    "tests/test_runtime_complete_config_load.py",
+    "tests/test_host_parameter_service.py",
+    "tests/test_configuration_review.py",
+    "tests/test_shared_observation_plane.py",
+]
